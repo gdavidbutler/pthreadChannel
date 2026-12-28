@@ -21,7 +21,6 @@
 /* Generated with Claude Code (https://claude.ai/code) */
 
 /* Broadcast datagram chat demonstrating chanBlbTrnFdDatagram */
-/* Compile with -DRSEC to enable Reed-Solomon erasure coding for reliability */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,11 +33,6 @@
 #include "chan.h"
 #include "chanBlb.h"
 #include "chanBlbTrnFdDatagram.h"
-#ifdef RSEC
-#include <time.h>
-#include "chanBlbChnRsec.h"
-#include "rmd128.h"
-#endif
 
 struct peer {
   struct sockaddr_storage addr;
@@ -49,62 +43,6 @@ static struct peer *Peers;
 static int Npeers;
 static chan_t *OutChan;
 static chan_t *InChan;
-#ifdef RSEC
-/* a tag is [this run's 4 bytes, of its start time and pid][a line
- * counter(2)]: it names the sender, so two peers' lines do not share
- * one at a third */
-static unsigned int TagSize = 6;
-static unsigned char Sender[4];
-static unsigned int DgramMax = 508;
-static unsigned int TableSize = 64;
-static unsigned int ParityShards = 1;
-static unsigned long DelayUs = 100;
-static unsigned short TagCounter;
-static char *HmacKey;
-
-/* -k: an RMD128-HMAC a datagram as chanBlbChnRsec's GATE, every peer
- * holding the one key */
-struct hmacKeyCtx {
-  const unsigned char *key;
-  unsigned int keyLen;
-};
-
-static void
-gateSignCb(
-  void *ctx
- ,const unsigned char *adr
- ,unsigned char *dst
- ,const unsigned char *src
- ,unsigned int len
-){
-  struct hmacKeyCtx *k;
-
-  (void)adr;
-  k = ctx;
-  rmd128hmac(k->key, k->keyLen, src, len, dst);
-}
-
-static int
-gateVrfyCb(
-  void *ctx
- ,const unsigned char *adr
- ,const unsigned char *mac
- ,const unsigned char *src
- ,unsigned int len
-){
-  struct hmacKeyCtx *k;
-  unsigned char computed[RMD128_SZ];
-  unsigned char diff;
-  unsigned int i;
-
-  (void)adr;
-  k = ctx;
-  rmd128hmac(k->key, k->keyLen, src, len, computed);
-  for (diff = 0, i = 0; i < sizeof (computed) / sizeof (computed[0]); ++i)
-    diff |= mac[i] ^ computed[i];
-  return (!diff);
-}
-#endif
 
 /*
  * The egress's close, when its thread has ended: everything put on the
@@ -134,32 +72,19 @@ displayT(
   while (chanOne(0, sizeof (p) / sizeof (p[0]), p) == 1 && p[0].s == chanOsGet) {
     unsigned int al;
     unsigned int ml;
-    unsigned int skip;
     char host[NI_MAXHOST];
     char serv[NI_MAXSERV];
 
     al = m->b[0];
-#ifdef RSEC
-    /* ingress blob: [addrlen(1)][addr(al)][tag(TagSize)][rm(1)][um(1)][payload] */
-    skip = TagSize + 2;
-#else
-    skip = 0;
-#endif
-    ml = m->l - 1 - al - skip;
-    if (1 + al + skip <= m->l
+    ml = m->l - 1 - al;
+    if (1 + al <= m->l
      && !getnameinfo((struct sockaddr *)(m->b + 1), al
          ,host, sizeof (host), serv, sizeof (serv)
          ,NI_NUMERICHOST | NI_NUMERICSERV)) {
-#ifdef RSEC
-      /* a loss notification: rm 0, um the fragments the lost one had */
-      if (ml == 0 && !m->b[1 + al + TagSize] && m->b[1 + al + TagSize + 1])
-        printf("[%s:%s]: (a message lost)\n", host, serv);
-      else
-#endif
       if (ml == 0)
         printf("[%s:%s]: left\n", host, serv);
       else
-        printf("[%s:%s]: %.*s", host, serv, ml, m->b + 1 + al + skip);
+        printf("[%s:%s]: %.*s", host, serv, ml, m->b + 1 + al);
       fflush(stdout);
     }
     free(m);
@@ -175,19 +100,8 @@ usage(
 ){
   fprintf(stderr
   ,"Usage: %s -l port"
-#ifdef RSEC
-   " [-m parity] [-f dgrammax] [-d delayus] [-t tablesize] [-k key]"
-#endif
    " peer:port [peer:port ...]\n"
    "  Broadcast chat using unbound datagram sockets\n"
-#ifdef RSEC
-   "  -m  parity shards (default 1)\n"
-   "  -f  max datagram payload size (default 508, IPv4/UDP fragment-free)\n"
-   "  -d  inter-shard delay (microseconds, default 100)\n"
-   "  -t  table size, each direction (default 64)\n"
-   "  -k  shared key: an rmd128 HMAC on every datagram, a datagram\n"
-   "      without it dropped\n"
-#endif
   ,ProgName
   );
   return (1);
@@ -211,51 +125,16 @@ main(
   ProgName = argv[0];
   lport = 0;
 
-  while ((i = getopt(argc, argv,
-#ifdef RSEC
-    "l:m:f:d:t:k:"
-#else
-    "l:"
-#endif
-  )) != -1) switch (i) {
+  while ((i = getopt(argc, argv, "l:")) != -1) switch (i) {
   case 'l':
     lport = optarg;
     break;
-#ifdef RSEC
-  case 'm':
-    if ((ParityShards = atoi(optarg)) > 255)
-      return (usage());
-    break;
-  case 'f':
-    DgramMax = (unsigned int)atoi(optarg);
-    break;
-  case 'd':
-    DelayUs = (unsigned long)atoi(optarg);
-    break;
-  case 't':
-    TableSize = (unsigned int)atoi(optarg);
-    break;
-  case 'k':
-    HmacKey = optarg;
-    break;
-#endif
   default:
     return (usage());
     break;
   }
 
   argc -= optind;
-#ifdef RSEC
-  {
-    unsigned long r;
-
-    r = (unsigned long)time(0) * 2654435761UL ^ getpid();
-    Sender[0] = r >> 24 & 0xff;
-    Sender[1] = r >> 16 & 0xff;
-    Sender[2] = r >> 8 & 0xff;
-    Sender[3] = r & 0xff;
-  }
-#endif
   argv += optind;
 
   if (!lport || argc < 1)
@@ -361,37 +240,6 @@ main(
     return (1);
   }
 
-#ifdef RSEC
-  {
-    static struct chanBlbChnRsecEgrCtx egrCtx;
-    static struct chanBlbChnRsecIgrCtx igrCtx;
-    static struct hmacKeyCtx egrKeyCtx; /* one per direction: no callback */
-    static struct hmacKeyCtx igrKeyCtx; /* context crosses threads */
-
-    egrCtx.tagSize = igrCtx.tagSize = TagSize;
-    egrCtx.dgramMax = igrCtx.dgramMax = DgramMax;
-    egrCtx.tableSize = igrCtx.tableSize = TableSize;
-    if (HmacKey) {
-      egrKeyCtx.key = igrKeyCtx.key = (const unsigned char *)HmacKey;
-      egrKeyCtx.keyLen = igrKeyCtx.keyLen = strlen(HmacKey);
-      egrCtx.dtgHashSize = igrCtx.dtgHashSize = RMD128_SZ;
-      egrCtx.dtgHashCtx = &egrKeyCtx;
-      igrCtx.dtgHashCtx = &igrKeyCtx;
-      egrCtx.dtgHashSign = gateSignCb;
-      igrCtx.dtgHashVrfy = gateVrfyCb;
-    }
-    /* opaque is zero (file-scope statics) -- framer threads init/fini */
-    /* start chanBlb with RSEC framing for both directions */
-    if (!chanBlb(realloc, free
-        ,OutChan, oc, chanBlbTrnFdDatagramOutput, outClose, &egrCtx, chanBlbChnRsecEgr
-        ,InChan, ic, chanBlbTrnFdDatagramInput, chanBlbTrnFdDatagramInputClose, &igrCtx, chanBlbChnRsecIgr, 0
-        ,ctx, chanBlbTrnFdDatagramFinalClose
-        ,0)) {
-      perror("chanBlb");
-      return (1);
-    }
-  }
-#else
   /* start chanBlb for both directions */
   if (!chanBlb(realloc, free
       ,OutChan, oc, chanBlbTrnFdDatagramOutput, outClose, 0, 0
@@ -401,7 +249,6 @@ main(
     perror("chanBlb");
     return (1);
   }
-#endif
 
   /* start display thread */
   if (pthread_create(&dt, 0, displayT, 0)) {
@@ -420,40 +267,11 @@ main(
       unsigned int len;
 
       len = strlen(line);
-#ifdef RSEC
-      ++TagCounter;
-#endif
       for (i = 0; i < Npeers; ++i) {
         chanBlb_t *m;
         unsigned int al;
-#ifdef RSEC
-        unsigned int bl;
-        unsigned int off;
-#endif
 
         al = Peers[i].len;
-#ifdef RSEC
-        /* egress blob: [addrlen(1)][addr(al)][tag(TagSize)][m(1)][delay_us(4)][payload] */
-        bl = 1 + al + TagSize + 5 + len;
-        if (!(m = malloc(chanBlb_tSize(bl)))) {
-          perror("malloc");
-          break;
-        }
-        m->l = bl;
-        m->b[0] = (unsigned char)al;
-        memcpy(m->b + 1, &Peers[i].addr, al);
-        off = 1 + al;
-        memcpy(m->b + off, Sender, sizeof (Sender));
-        m->b[off + 4] = TagCounter & 0xff;
-        m->b[off + 5] = TagCounter >> 8 & 0xff;
-        off += TagSize;
-        m->b[off] = (unsigned char)ParityShards;
-        m->b[off + 1] = (unsigned char)((DelayUs >> 24) & 0xff);
-        m->b[off + 2] = (unsigned char)((DelayUs >> 16) & 0xff);
-        m->b[off + 3] = (unsigned char)((DelayUs >> 8) & 0xff);
-        m->b[off + 4] = (unsigned char)(DelayUs & 0xff);
-        memcpy(m->b + off + 5, line, len);
-#else
         if (!(m = malloc(chanBlb_tSize(1 + al + len)))) {
           perror("malloc");
           break;
@@ -462,7 +280,6 @@ main(
         m->b[0] = (unsigned char)al;
         memcpy(m->b + 1, &Peers[i].addr, al);
         memcpy(m->b + 1 + al, line, len);
-#endif
         p[0].v = (void **)&m;
         if (chanOne(0, sizeof (p) / sizeof (p[0]), p) != 1 || p[0].s != chanOsPut) {
           free(m);
@@ -472,39 +289,11 @@ main(
     }
 
     /* send leave message (empty) to all peers */
-#ifdef RSEC
-    ++TagCounter;
-#endif
     for (i = 0; i < Npeers; ++i) {
       chanBlb_t *m;
       unsigned int al;
-#ifdef RSEC
-      unsigned int bl;
-      unsigned int off;
-#endif
 
       al = Peers[i].len;
-#ifdef RSEC
-      /* egress blob: [addrlen(1)][addr(al)][tag(TagSize)][m(1)][delay_us(4)] */
-      bl = 1 + al + TagSize + 5;
-      if (!(m = malloc(chanBlb_tSize(bl)))) {
-        perror("malloc");
-        break;
-      }
-      m->l = bl;
-      m->b[0] = (unsigned char)al;
-      memcpy(m->b + 1, &Peers[i].addr, al);
-      off = 1 + al;
-      memcpy(m->b + off, Sender, sizeof (Sender));
-      m->b[off + 4] = TagCounter & 0xff;
-      m->b[off + 5] = TagCounter >> 8 & 0xff;
-      off += TagSize;
-      m->b[off] = (unsigned char)ParityShards;
-      m->b[off + 1] = (unsigned char)((DelayUs >> 24) & 0xff);
-      m->b[off + 2] = (unsigned char)((DelayUs >> 16) & 0xff);
-      m->b[off + 3] = (unsigned char)((DelayUs >> 8) & 0xff);
-      m->b[off + 4] = (unsigned char)(DelayUs & 0xff);
-#else
       if (!(m = malloc(chanBlb_tSize(1 + al)))) {
         perror("malloc");
         break;
@@ -512,7 +301,6 @@ main(
       m->l = 1 + al;  /* no message content = leave */
       m->b[0] = (unsigned char)al;
       memcpy(m->b + 1, &Peers[i].addr, al);
-#endif
       p[0].v = (void **)&m;
       if (chanOne(0, sizeof (p) / sizeof (p[0]), p) != 1 || p[0].s != chanOsPut)
         free(m);

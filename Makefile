@@ -1,6 +1,4 @@
 CFLAGS = -I. -IStr -IBlb -Os -g
-RSEC = ../ReedSolomonErasureCoding
-RMD128 = ../rmd128
 SQLITE_INC =
 SQLITE_LIB = -lsqlite3
 SQLITE_CFLAGS = $(SQLITE_INC) $(CFLAGS)
@@ -20,9 +18,7 @@ clean:
 	rm -f chanBlbChnVlq.o chanBlbChnNetstring.o chanBlbChnFcgi.o chanBlbChnNetconf10.o chanBlbChnNetconf11.o chanBlbChnHttp1.o
 	rm -f chanBlbTrnFd.o chanBlbTrnFdStream.o chanBlbTrnFdDatagram.o
 	rm -f test_chanOne test_chanAll
-	rm -f squint pipeproxy sockproxy floydWarshall datagramchat datagramchat-rsec
-	rm -f chanBlbChnRsec.o halfsiphash.o
-	rm -f test_rsec
+	rm -f squint pipeproxy sockproxy floydWarshall datagramchat
 	rm -f chanBlbStrSQL.o
 	rm -f chanBlbStrSQLtest
 	rm -f chanBlbTrnKcp.o
@@ -93,18 +89,6 @@ floydWarshall: example/floydWarshall.c chan.h chan.o
 
 datagramchat: example/datagramchat.c chan.h Blb/chanBlb.h Blb/chanBlbTrnFdDatagram.h chan.o chanBlb.o chanBlbTrnFdDatagram.o
 	$(CC) $(CFLAGS) -o datagramchat example/datagramchat.c chan.o chanBlb.o chanBlbTrnFdDatagram.o -lpthread
-
-chanBlbChnRsec.o: Blb/chanBlbChnRsec.c Blb/chanBlbChnRsec.h Blb/chanBlb.h chan.h $(RSEC)/rsec.h
-	$(CC) $(CFLAGS) -I$(RSEC) -c Blb/chanBlbChnRsec.c
-
-datagramchat-rsec: example/datagramchat.c chan.h Blb/chanBlb.h Blb/chanBlbTrnFdDatagram.h Blb/chanBlbChnRsec.h chan.o chanBlb.o chanBlbTrnFdDatagram.o chanBlbChnRsec.o
-	$(CC) $(CFLAGS) -I$(RSEC) -I$(RMD128) -DRSEC -o datagramchat-rsec example/datagramchat.c chan.o chanBlb.o chanBlbTrnFdDatagram.o chanBlbChnRsec.o $(RSEC)/rsec.o $(RMD128)/rmd128.o -lpthread
-
-halfsiphash.o: example/halfsiphash.c example/halfsiphash.h Blb/chanBlb.h chan.h $(RSEC)/rsec.h
-	$(CC) $(CFLAGS) -I$(RSEC) -c example/halfsiphash.c
-
-test_rsec: test/test_rsec.c test/chanBlbTrnFdDatagramStress.c example/halfsiphash.h chan.h Blb/chanBlb.h Blb/chanBlbTrnFdDatagram.h Blb/chanBlbChnRsec.h halfsiphash.o chan.o chanBlb.o chanBlbChnRsec.o
-	$(CC) $(CFLAGS) -I$(RSEC) -I$(RMD128) -Iexample -o test_rsec test/test_rsec.c test/chanBlbTrnFdDatagramStress.c halfsiphash.o chan.o chanBlb.o chanBlbChnRsec.o $(RSEC)/rsec.o $(RMD128)/rmd128.o -lpthread
 
 chanBlbStrSQL.o: example/chanBlbStrSQL.c example/chanBlbStrSQL.h chan.h Str/chanStrFIFO.h Blb/chanBlb.h
 	$(CC) $(SQLITE_CFLAGS) -Iexample -c example/chanBlbStrSQL.c

@@ -59,6 +59,4 @@ pipeproxy
 sockproxy
 floydWarshall
 datagramchat
-datagramchat-rsec
-test_rsec
 chanBlbStrSQLtest

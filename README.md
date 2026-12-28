@@ -306,15 +306,11 @@ Two threads, not one and not four. One pthread can't simultaneously wait in `pth
 
 #### Chn -- wire framing for streams
 
-Stream transports don't preserve message boundaries; the bridge needs to know how to chop a byte stream into `chanBlb_t` items. A Chn framer fully replaces the thread body for its direction. Built-in framers cover [Variable-Length-Quantity](https://en.wikipedia.org/wiki/Variable-length_quantity) prefixing, [Netstring](https://en.wikipedia.org/wiki/Netstring), [FastCGI](https://en.wikipedia.org/wiki/FastCGI), [NETCONF](https://en.wikipedia.org/wiki/NETCONF) 1.0 and 1.1, [HTTP/1.x](https://en.wikipedia.org/wiki/Hypertext_Transfer_Protocol), and Reed-Solomon erasure coding over datagrams. Custom framers plug in through the same interface.
+Stream transports don't preserve message boundaries; the bridge needs to know how to chop a byte stream into `chanBlb_t` items. A Chn framer fully replaces the thread body for its direction. Built-in framers cover [Variable-Length-Quantity](https://en.wikipedia.org/wiki/Variable-length_quantity) prefixing, [Netstring](https://en.wikipedia.org/wiki/Netstring), [FastCGI](https://en.wikipedia.org/wiki/FastCGI), [NETCONF](https://en.wikipedia.org/wiki/NETCONF) 1.0 and 1.1, and [HTTP/1.x](https://en.wikipedia.org/wiki/Hypertext_Transfer_Protocol). Custom framers plug in through the same interface.
 
 #### Trn -- byte-I/O surfaces
 
 Trn callbacks present a byte-oriented external resource to the bridge. Built-in implementations cover full-duplex stream fds (TCP sockets, stream socketpairs), half-duplex fds (pipes, bound datagram sockets), unbound datagram sockets with dual-stack IPv4/IPv6, and [KCP](https://github.com/skywind3000/kcp)-over-UDP. Application Trn implementations plug in through the same interface.
-
-#### Reed-Solomon over datagrams (chanBlbChnRsec)
-
-The integration case where "external" is a lossy datagram path (UDP under realistic loss). [Forward error correction](https://en.wikipedia.org/wiki/Reed-Solomon_error_correction) absorbs routine loss with zero retransmit round-trips: each message is split into k data shards and m parity shards, any k of which reconstruct the original. Most messages survive without retransmission; integration with UDP becomes practical at loss rates where TCP's head-of-line blocking would dominate latency.
 
 #### chanBlbStrSQL -- substrate integration
 
@@ -357,7 +353,7 @@ Connects two chanBlbs back-to-back, with Channels reversed.
   * For example, to listen (because of the server SOCK_STREAM socket type) for connections on any IPv4 stream socket on service 2222 and connect them to any IPv4 stream socket on service ssh at host localhost (letting the system choose the protocol):
     1. ./sockproxy -T 1 -F 2 -S 2222 -t 1 -f 2 -h localhost -s ssh &
     1. ssh -p 2222 user@localhost
-* datagramchat and datagramchat-rsec
+* datagramchat
   * Broadcast chat demonstrating chanBlbTrnFdDatagram with unbound datagram sockets.
   * Each instance binds to a local port and broadcasts messages to configured peers.
   * Received messages display as [host:port]: message.
