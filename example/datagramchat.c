@@ -214,10 +214,10 @@ main(
     return (1);
   }
 
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
 
   /* create datagram context */
-  if (!(ctx = chanBlbTrnFdDatagramCtx(realloc, free))) {
+  if (!(ctx = chanBlbTrnFdDatagramCtx((void *(*)(void *, unsigned long))realloc, free))) {
     perror("chanBlbTrnFdDatagramCtx");
     return (1);
   }
@@ -241,7 +241,7 @@ main(
   }
 
   /* start chanBlb for both directions */
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,OutChan, oc, chanBlbTrnFdDatagramOutput, outClose, 0, 0
       ,InChan, ic, chanBlbTrnFdDatagramInput, chanBlbTrnFdDatagramInputClose, 0, 0, 0
       ,ctx, chanBlbTrnFdDatagramFinalClose

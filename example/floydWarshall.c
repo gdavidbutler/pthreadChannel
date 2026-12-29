@@ -1232,7 +1232,7 @@ main(
     t = 1;
 
 #ifdef FWBLK
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
 #endif /* FWBLK */
 
   if (scanf("vertices %lu\n", &d) != 1 || !d) {

@@ -45,7 +45,7 @@ streamT(
   chanArr_t p[2];  /* ingress and egress channels */
 
   s[0] = (int)(long)v;
-  if (!(ctx[0] = chanBlbTrnFdStreamCtx(realloc, free, s[0]))) {
+  if (!(ctx[0] = chanBlbTrnFdStreamCtx((void *(*)(void *, unsigned long))realloc, free, s[0]))) {
     perror("chanBlbTrnFdStreamCtx");
     close(s[0]);
     return (0);
@@ -56,7 +56,7 @@ streamT(
     perror("socket");
     goto exit0;
   }
-  if (!(ctx[1] = chanBlbTrnFdStreamCtx(realloc, free, s[1]))) {
+  if (!(ctx[1] = chanBlbTrnFdStreamCtx((void *(*)(void *, unsigned long))realloc, free, s[1]))) {
     perror("chanBlbTrnFdStreamCtx");
     close(s[1]);
     goto exit0;
@@ -78,7 +78,7 @@ streamT(
   }
   /* chanBlb owns a context from here, closed or running */
   own[1] = 0;
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,p[0].c, chanBlbTrnFdStreamOutputCtx(ctx[1]), chanBlbTrnFdStreamOutput, chanBlbTrnFdStreamOutputClose, 0, 0
       ,p[1].c, chanBlbTrnFdStreamInputCtx(ctx[1]), chanBlbTrnFdStreamInput, chanBlbTrnFdStreamInputClose, 0, 0, 0
       ,ctx[1], chanBlbTrnFdStreamFinalClose
@@ -87,7 +87,7 @@ streamT(
     goto exit2;
   }
   own[0] = 0;
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,p[1].c, chanBlbTrnFdStreamOutputCtx(ctx[0]), chanBlbTrnFdStreamOutput, chanBlbTrnFdStreamOutputClose, 0, 0
       ,p[0].c, chanBlbTrnFdStreamInputCtx(ctx[0]), chanBlbTrnFdStreamInput, chanBlbTrnFdStreamInputClose, 0, 0, 0
       ,ctx[0], chanBlbTrnFdStreamFinalClose
@@ -120,7 +120,7 @@ datagramT(
   chanArr_t p[2];  /* ingress and egress channels */
 
   s[0] = (int)(long)v;
-  if (!(ctx[0] = chanBlbTrnFdCtx(realloc, free))) {
+  if (!(ctx[0] = chanBlbTrnFdCtx((void *(*)(void *, unsigned long))realloc, free))) {
     perror("chanBlbTrnFdCtx");
     close(s[0]);
     return (0);
@@ -132,7 +132,7 @@ datagramT(
     close(s[0]);
     goto exit0;
   }
-  if (!(ctx[1] = chanBlbTrnFdCtx(realloc, free))) {
+  if (!(ctx[1] = chanBlbTrnFdCtx((void *(*)(void *, unsigned long))realloc, free))) {
     perror("chanBlbTrnFdCtx");
     close(s[1]);
     close(s[0]);
@@ -161,7 +161,7 @@ datagramT(
   }
   /* chanBlb owns a context, and the socket it holds, from here, closed or running */
   own[1] = 0;
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,p[0].c, chanBlbTrnFdOutputCtx(ctx[1], s[1]), chanBlbTrnFdOutput, chanBlbTrnFdOutputClose, 0, 0
       ,p[1].c, chanBlbTrnFdInputCtx(ctx[1], s[1]), chanBlbTrnFdInput, chanBlbTrnFdInputClose, 0, 0, 0
       ,ctx[1], chanBlbTrnFdFinalClose
@@ -171,7 +171,7 @@ datagramT(
     goto exit2;
   }
   own[0] = 0;
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,p[1].c, chanBlbTrnFdOutputCtx(ctx[0], s[0]), chanBlbTrnFdOutput, chanBlbTrnFdOutputClose, 0, 0
       ,p[0].c, chanBlbTrnFdInputCtx(ctx[0], s[0]), chanBlbTrnFdInput, chanBlbTrnFdInputClose, 0, 0, 0
       ,ctx[0], chanBlbTrnFdFinalClose
@@ -335,7 +335,7 @@ main(
     perror("socket/setsockopt/bind");
     return (1);
   }
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
   if ((saddr->ai_socktype == SOCK_STREAM || saddr->ai_socktype == SOCK_SEQPACKET)) {
     if (listen(fd, 1)
      || pthread_create(&t, 0, listenT, (void *)(long)fd)) {

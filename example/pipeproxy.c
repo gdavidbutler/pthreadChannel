@@ -58,7 +58,7 @@ main(
   pthread_t t;
   int i;
 
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
   if (!(c[0] = chanCreate(free, chanStrFIFOa, 16))) {
     perror("chanCreate");
     return (1);
@@ -74,7 +74,7 @@ main(
     chanClose(c[0]);
     return (1);
   }
-  if (!(ctx = chanBlbTrnFdCtx(realloc, free))) {
+  if (!(ctx = chanBlbTrnFdCtx((void *(*)(void *, unsigned long))realloc, free))) {
     perror("chanBlbTrnFdCtx");
     close(p[1]);
     close(p[0]);
@@ -82,7 +82,7 @@ main(
     chanClose(c[0]);
     return (1);
   }
-  if (!chanBlb(realloc, free
+  if (!chanBlb((void *(*)(void *, unsigned long))realloc, free
       ,c[1], chanBlbTrnFdOutputCtx(ctx, p[1]), chanBlbTrnFdOutput, chanBlbTrnFdOutputClose, 0, chanBlbChnVlqEgr
       ,c[0], chanBlbTrnFdInputCtx(ctx, p[0]), chanBlbTrnFdInput, chanBlbTrnFdInputClose, (void *)65536, chanBlbChnVlqIgr, 0
       ,ctx, chanBlbTrnFdFinalClose

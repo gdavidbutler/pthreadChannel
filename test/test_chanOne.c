@@ -45,7 +45,7 @@ main(
   static long One = 1;
   static long Two = 2;
 
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
   if (!(c0 = chanCreate(0, 0)) || !(c1 = chanCreate(0, 0))
    || !(c2 = chanCreate(0, 0)) || !(cs = chanCreate(0, 0))) {
     printf("chanCreate failed\n");

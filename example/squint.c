@@ -1629,7 +1629,7 @@ main(
     fprintf(stderr, "Usage %s: count\n", argv[0]);
     return (-1);
   }
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
 
   setR(&r1, 1, 1);
   if (!(c1 = chanCreate(free, 0))
