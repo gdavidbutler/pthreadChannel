@@ -168,7 +168,7 @@ main(
                     "\n", argv[arg_prog]);
     return (1);
   }
-  chanInit(realloc, free);
+  chanInit((void *(*)(void *, unsigned long))realloc, free);
   sqlite3_initialize();
   if (*argv[arg_file])
     c = chanCreate(free, chanBlbStrSQLa, malloc, argv[arg_file], j, s, z);
