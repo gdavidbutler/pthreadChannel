@@ -336,7 +336,7 @@ Trn callbacks present a byte-oriented external resource to the bridge. Built-in 
 
 #### chanBlbStrSQL -- substrate integration
 
-When "outside the program" is persistent storage rather than another process or a network, the integration shape is a Store with an external substrate. `chanBlbStrSQL` is an example Store whose substrate is SQLite -- items survive process restart. The `chanBlb*` prefix marks Stores whose application contract assumes their items are `chanBlb_t`-shaped.
+When "outside the program" is persistent storage rather than another process or a network, the integration shape is a Store with an external substrate. `chanBlbStrSQL` is an example Store whose substrate is SQLite -- items survive process restart. It is one Channel's at a time by design: SQLite does not tell one process that another changed the file, so nothing could wake a waiting Get, and to poll for it would be worse. For threads in several processes there is [chanStrBlbAcFLSO](#chanstrblbacflso----one-store-many-processes). Where what is wanted is one Channel whose items are on several hosts, it runs unchanged on a database of [agreementChain](https://github.com/gdavidbutler/agreementChain)'s `example/sqlite-vfs-ac`, still one Channel's at a time, and slowly, since there every call SQLite makes on the file is an agreement. The `chanBlb*` prefix marks Stores whose application contract assumes their items are `chanBlb_t`-shaped.
 
 Parameter contracts, ownership discipline, and configuration details are in the headers (`Blb/chanBlb.h`, `Blb/chanBlbChn*.h`, `Blb/chanBlbTrn*.h`).
 

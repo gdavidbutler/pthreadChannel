@@ -21,6 +21,22 @@
 #ifndef __CHANBLBSTRSQL_H__
 #define __CHANBLBSTRSQL_H__
 
+/*
+ * A Store kept in a SQLite database: its items outlive the process.
+ *
+ * One Channel at a time has the database, by design, and another's chanCreate
+ * fails while it does (locking_mode=EXCLUSIVE).  SQLite does not tell a process
+ * that another changed the file, so there would be nothing to call wake.
+ *
+ * The path may be a URI where SQLite is compiled with SQLITE_USE_URI=1.  With
+ * agreementChain's example/sqlite-vfs-ac linked in, one can name a database that
+ * every host has a copy of.  It is still one Channel's at a time, on any of them.
+ *
+ * Where SQLite fails (a full disk, a lock lost) the Store shuts the Channel.  The
+ * operation it was in still returns as done: a Get's value is then 0, its item
+ * left in the database, and a Put's item was given to dequeue and is most likely
+ * not there, but where the COMMIT failed that is not certain.
+ */
 chanSs_t
 chanBlbStrSQLa(
   void *(*realloc)(void *, unsigned long)

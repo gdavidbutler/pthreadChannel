@@ -79,18 +79,24 @@ chanBlbStrSQLi(
 
   if (!c)
     return (0);
-  sqlite3_step(C->bgn), sqlite3_reset(C->bgn);
+  if (o == chanSoGet)
+    *v = 0;
+  if (sqlite3_step(C->bgn) != SQLITE_DONE)
+    goto err;
+  sqlite3_reset(C->bgn);
   if (o == chanSoPut) {
     sqlite3_bind_blob(C->insB, 1, (*V)->b, (*V)->l, SQLITE_STATIC);
     if (sqlite3_step(C->insB) != SQLITE_DONE)
       goto err;
     sqlite3_reset(C->insB);
-    C->d(*v);
     if (sqlite3_step(C->updT) != SQLITE_ROW)
       goto err;
     i = sqlite3_column_int(C->updT, 0);
     sqlite3_reset(C->updT);
-    sqlite3_step(C->cmt), sqlite3_reset(C->cmt);
+    if (sqlite3_step(C->cmt) != SQLITE_DONE)
+      goto err;
+    sqlite3_reset(C->cmt);
+    C->d(*v);
     if (i)
       return (chanSsCanGet);
   } else {
@@ -106,12 +112,20 @@ chanBlbStrSQLi(
       goto err;
     i = sqlite3_column_int(C->updH, 0);
     sqlite3_reset(C->updH);
-    sqlite3_step(C->cmt), sqlite3_reset(C->cmt);
+    if (sqlite3_step(C->cmt) != SQLITE_DONE)
+      goto err;
+    sqlite3_reset(C->cmt);
     if (i)
       return (chanSsCanPut);
   }
   return (chanSsCanGet | chanSsCanPut);
 err:
+  if (*v)
+    C->d(*v);
+  if (o == chanSoGet)
+    *v = 0;
+  sqlite3_reset(C->bgn);
+  sqlite3_reset(C->cmt);
   sqlite3_reset(C->insB);
   sqlite3_reset(C->updT);
   sqlite3_reset(C->delB);

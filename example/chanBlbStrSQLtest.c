@@ -114,7 +114,8 @@ outT(
   chanBlb_t *m;
 
   pthread_cleanup_push((void(*)(void*))chanClose, v);
-  while (chanOp(0, v, (void **)&m, chanOpGet) == chanOsGet) {
+  while (chanOp(0, v, (void **)&m, chanOpGet) == chanOsGet
+   && m) { /* 0, the Store failed */
     unsigned int l;
     int i;
 
