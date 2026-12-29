@@ -3,6 +3,14 @@ SQLITE_INC =
 SQLITE_LIB = -lsqlite3
 SQLITE_CFLAGS = $(SQLITE_INC) $(CFLAGS)
 KCP = kcp
+HUF = ../canonicalHuffman
+RMD128 = ../rmd128
+SHA256 = ../sha256
+MLS = ../MerkleLamportSignature
+RSEC = ../ReedSolomonErasureCoding
+SSS = ../ShamirSecretSharing
+ABAP = ../asynchronousByzantineAgreementProtocols
+AC = ../agreementChain
 
 all: chan.o \
      chanStrFIFO.o chanStrFLSO.o chanStrLIFO.o \
@@ -22,6 +30,9 @@ clean:
 	rm -f chanBlbStrSQL.o
 	rm -f chanBlbStrSQLtest
 	rm -f chanBlbTrnKcp.o
+	rm -f chanStrBlbAcFLSO.o
+	rm -f test_chanStrBlbAcFLSO
+	rm -f chanStrBlbAcFLSO
 
 # for MacOS
 #	$(CC) $(CFLAGS) -c chan.c
@@ -105,3 +116,15 @@ check: test_chanOne test_chanAll squint pipeproxy floydWarshall
 	./squint
 	./pipeproxy < example/floydWarshall.stdin
 	./floydWarshall < example/floydWarshall.stdin
+
+chanStrBlbAcFLSO.o: Str/chanStrBlbAcFLSO.c Str/chanStrBlbAcFLSO.h chan.h Blb/chanBlb.h $(AC)/ac.h
+	$(CC) $(CFLAGS) -I$(AC) -c Str/chanStrBlbAcFLSO.c
+
+# the Store over agreementChain's stand-in, all seats in one process
+test_chanStrBlbAcFLSO: test/test_chanStrBlbAcFLSO.c Str/chanStrBlbAcFLSO.c Str/chanStrBlbAcFLSO.h chan.h Blb/chanBlb.h chan.o chanBlb.o $(AC)/ac.h $(AC)/acfake.h $(AC)/acfake.c $(SHA256)/sha256.h $(SHA256)/sha256.c $(RMD128)/rmd128.h $(RMD128)/rmd128.c
+	$(CC) $(CFLAGS) -I$(AC) -I$(SHA256) -I$(RMD128) -o test_chanStrBlbAcFLSO test/test_chanStrBlbAcFLSO.c chan.o chanBlb.o $(AC)/acfake.c $(SHA256)/sha256.c $(RMD128)/rmd128.c -lpthread
+
+# the Store over agreementChain itself, a process a seat, from the sources of all it needs
+ACSRC = $(AC)/ac.c $(AC)/rsecFrm.c $(AC)/halfsiphash.c $(ABAP)/bkr94acs.c $(ABAP)/bracha87Fig1.c $(RSEC)/rsec.c $(RSEC)/rsecMk.c $(SSS)/sss.c $(SSS)/sssMk.c $(MLS)/mls.c $(HUF)/huf.c $(SHA256)/sha256.c $(RMD128)/rmd128.c
+chanStrBlbAcFLSO: example/chanStrBlbAcFLSO.c chanStrBlbAcFLSO.o chan.h Blb/chanBlb.h Str/chanStrBlbAcFLSO.h chan.o chanBlb.o $(AC)/ac.h $(ACSRC)
+	$(CC) $(CFLAGS) -I$(AC) -I$(ABAP) -I$(RSEC) -I$(SSS) -I$(MLS) -I$(HUF) -I$(SHA256) -I$(RMD128) -o chanStrBlbAcFLSO example/chanStrBlbAcFLSO.c chanStrBlbAcFLSO.o chan.o chanBlb.o $(ACSRC) -lpthread

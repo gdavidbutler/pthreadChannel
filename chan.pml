@@ -91,7 +91,7 @@ byte total_freed = 0;
  * open_count models chan.c's c->c, which counts references BEYOND the
  * creator's: chanCreate leaves it 0 with one holder, chanOpen increments,
  * and chanClose decrements while non-zero. The chanClose that finds it 0 is
- * the last holder's, and that one deallocates (chan.c:366-402).
+ * the last holder's, and that one deallocates (chanClose in chan.c).
  */
 inline chan_open(ch) {
   atomic {
@@ -107,8 +107,8 @@ inline chan_close(ch) {
     :: channels[ch].open_count > 0 ->
        channels[ch].open_count--
     :: else ->
-       /* Last holder. chan.c wakes every waiter queue and spins until all
-        * five have drained before it frees. A thread blocked on a Channel
+       /* Last holder. chan.c empties the five waiter queues, of places left
+        * by waits that are over, and frees. A thread blocked on a Channel
         * necessarily holds a reference of its own, so reaching this point
         * with a waiter queued means someone operated on a Channel they had
         * not opened. */

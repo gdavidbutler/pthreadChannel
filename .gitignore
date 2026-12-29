@@ -54,9 +54,11 @@ dkms.conf
 # Local Executables
 test_chanOne
 test_chanAll
+test_chanStrBlbAcFLSO
+chanBlbStrSQLtest
 squint
 pipeproxy
 sockproxy
 floydWarshall
 datagramchat
-chanBlbStrSQLtest
+chanStrBlbAcFLSO

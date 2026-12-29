@@ -54,7 +54,7 @@ A Channel is an anonymous, pthread coordinating, [Store](#Store) of pointer (voi
 * Any number of pthreads can Put/Get on a Channel.
   * Awareness of Channel demand is supported: an operation can test whether a counterpart is already waiting, without itself committing to block. This enables [lazy evaluation](https://en.wikipedia.org/wiki/Lazy_evaluation) -- a producer skips expensive work when no consumer is asking for it. See [squint](#Examples), whose recursive multiply only spawns sub-agents when its output is demanded; the lazy-evaluation pattern is critical to making that algorithm terminate.
 * A pthread can Put/Get on any number of Channels.
-  * Including either one, or all of an array of operations. chanAll is all-or-none across a set of operations, which may mix Puts and Gets on different Channels -- a transaction, not a delivery pattern. In the special case where every operation is a Put of one value, that transaction is an atomic broadcast, but within a process: the order is observed rather than produced, because the lock ladder is the single serialization point. Producing that order across address spaces is a different problem.
+  * Including either one, or all of an array of operations. chanAll is all-or-none across a set of operations, which may mix Puts and Gets on different Channels -- a transaction, not a delivery pattern. In the special case where every operation is a Put of one value, that transaction is an atomic broadcast, but within a process: the order is observed rather than produced, because the lock ladder is the single serialization point. Producing that order across address spaces is a different problem; [chanStrBlbAcFLSO](#chanstrblbacflso----one-store-many-processes) is a Store that does, in its global mode.
 * The canonical Channel use case is a transfer of a pointer to heap.
   * Putting pthread:
     ````C
@@ -203,6 +203,28 @@ Find the API in Str/chanStrFLSO.h.
 A maximum sized Channel LIFO Store -- a stack -- is also provided. There is no production use case for it: stack ordering rarely matches what an agent topology wants. It exists to make the framing concrete. A Channel/Store is not a send/receive pipe; it is a Store that pthreads put into and get from, and the ordering policy is the Store's choice. LIFO is a valid Store; stack ordering is a valid policy; the put/get model accommodates it without strain.
 
 Find the API in Str/chanStrLIFO.h.
+
+#### chanStrBlbAcFLSO -- one Store, many processes
+
+The Stores above end where the process does. An agent cannot see what is on the other side of a Channel, so nothing in an agent should care whether that is a thread beside it or one on another host. This Store makes it so: each of n processes has a Channel, and an item Put at any of them is gotten once, at any of them. The agents are not changed, only the wiring.
+
+What is hard is not carrying the item. It is that a process that is slow and one that is gone look the same from every other, so no process can decide by itself who has an item, whose turn it is, or that the work is over. A Store kept by one of them stops with that one. So it is kept by all of them, on [agreementChain](https://github.com/gdavidbutler/agreementChain): every process is given the same messages in the same order and decides the same from them. Up to t of the n (n > 3t) can be slow, gone or lying, and the rest go on.
+
+That has a cost, and it is latency: an item that crosses takes rounds of messages among all n where a local one takes a lock. Two modes, chosen when the Store is created, the same at every process, say when to pay it:
+
+* **Hybrid** -- each process has an FLSO ring of its own, and there is one more in common. While the Gets in a process keep up with its Puts, nothing leaves it; the common ring carries only the imbalance. This is the one for throughput. (Where some processes only Put and the others only Get, all of it is imbalance, and crosses.) Each ring is FIFO; the Channels together are not.
+* **Global** -- one FIFO. Every item crosses, even to a Get waiting beside the Put. This is for when the order of the whole matters more than the time.
+
+Both have a bounded Store's **backpressure**, and it reaches across: with no Get anywhere to take the items, Puts block everywhere. The rings start with room for one item, as latency is what is dear here, and grow only while there is pressure to.
+
+Two things differ from a Store in one process, and both come from not telling slow from gone:
+
+* **An item can go with its process.** One that was given to a process is not given to another when that process is not heard from: it may have been gotten there, and gotten twice is worse here than not at all.
+* **The end takes more than one.** `chanShut` in one process does not end the others' work, as any t of them may be the faulty ones. More than t must ask, and then the end comes when nothing is left to Get. A process the others had to end without keeps what it had not yet sent.
+
+Items are `chanBlb_t`, not any pointer, since a pointer means nothing in another process.
+
+Find the API in Str/chanStrBlbAcFLSO.h. (See [chanStrBlbAcFLSO](#Examples).)
 
 ### Agent Discipline
 
@@ -366,6 +388,11 @@ Connects two chanBlbs back-to-back, with Channels reversed.
   * Copy stdin to stdout through chanBlb pipe file descriptors using a FIFO Store and preserving read boundaries using VLQ framing.
 * chanBlbStrSQL
   * Example Store whose substrate is SQLite -- items survive process restart.
+* chanStrBlbAcFLSO
+  * One Channel in several processes, over UDP: threads that only Put and Get, not knowing which of them share a process.
+  * What is shown is the thread each process adds, that runs its seat of the agreementChain, and how such a program ends when no process may end it alone.
+  * It starts its processes on this host, or on others by a command such as ssh. Its head comment has how to size and run it.
+  * It is built by name, not by default, as it needs agreementChain and what that needs beside this directory.
 * chanBlbTrnKcp
   * Demonstrate a [KCP](https://github.com/skywind3000/kcp) UDP transport integration.
 * squint
@@ -375,15 +402,18 @@ Connects two chanBlbs back-to-back, with Channels reversed.
 
 ### Formal Verification with SPIN
 
-The Channel implementation has been formally verified using [SPIN](http://spinroot.com/), a model checker for concurrent systems. SPIN exhaustively explores all possible interleavings of concurrent execution to verify correctness properties.
+[SPIN](http://spinroot.com/) is a model checker for concurrent systems: it explores every interleaving of a model, where a test sees only the ones that happen. What it verifies is the model. The models here are written by hand from the code, so a pass says nothing about what a model leaves out.
 
-Promela models verify different aspects of the implementation:
+This is not a small caution. The waits in `chan.c` had three lost wakes while every model passed, because each simplified the wait in some way: a wake went to all the waiters, or a thread's places in the queues ended with its wait, or a wait that expired met no wake. `chanWake.pml` models the wait as the code has it, and fails with any one of the three put back. Two more things are outside all of them: whether the system runs the thread that holds a lock (one processor and a yield can starve it), and whether the C does what the model says. Those are for tests, on slow single processor hosts too, and for the [sanitizers](#runtime-verification).
+
+Each model checks one aspect:
 
 | Model | Purpose | Key Properties Verified |
 |-------|---------|------------------------|
 | `chan.pml` | General Channel operations | Safety, conservation, deadlock freedom |
 | `chanOne.pml` | Select-style first-available | First-match semantics, exactly-one completion, blocking wait/wake |
 | `chanAll.pml` | Atomic multi-Channel operations | All-or-nothing atomicity, lock ladder correctness, blocking wait/wake |
+| `chanWake.pml` | Who a wake goes to, with the waiter queues as they are | No thread sleeps over an item it waits for |
 | `chanStrFIFO.pml` | FIFO Store | FIFO ordering, conservation, capacity bounds |
 | `chanStrFLSO.pml` | Self-tuning FIFO Store | FIFO ordering, size bounds, adaptation safety |
 | `chanBlb.pml` | chanBlb bridge coordination | Shutdown ordering, finalClose timing, message conservation |
@@ -431,6 +461,12 @@ spin -a chanAll.pml                      # default: competing threads, nothing w
 spin -DTEST_BLOCKING -a chanAll.pml      # a chanAll that must wait (nsTimeout == 0)
 spin -DTEST_BLOCKING_TIMED -a chanAll.pml # ... whose wait may expire (nsTimeout > 0)
 spin -DTEST_FAIRNESS -a chanAll.pml      # arrival order and its escape
+
+# chanWake.pml scenarios
+spin -a chanWake.pml                     # a place left behind where another waits
+spin -DTEST_AGAIN -a chanWake.pml        # ... and its thread waits there again
+spin -DTEST_EXPIRE -a chanWake.pml       # a wake as a wait expires
+spin -DTEST_EXPIRE_ALL -a chanWake.pml   # a chanAll that expires ahead of a Get
 ```
 
 The default `chanAll.pml` scenario resolves every operation in a single
@@ -526,6 +562,24 @@ opportunistic completion above reachable. Two results fall out of it:
 The other blocking scenarios still wake as a set, so they say nothing about
 arrival order; only `TEST_FAIRNESS` does.
 
+**chanWake.pml** - Who a wake goes to (188-2,034 states across scenarios):
+
+Its one property is an assertion, so it is checked by the default run (no
+`-N`): when nothing can move, no thread sleeps over an item it waits for. It
+PASSED in every scenario. Each of these defines takes away what `chan.c` does
+for one of them, and that one then fails:
+
+| Define | Fails | What is taken away |
+|--------|-------|--------------------|
+| `MUTANT_STALE` | default | A wake passes over a thread that no longer waits for this Channel, to the next |
+| `MUTANT_EXPIRE` | `TEST_EXPIRE` | An expired wait first looks for a signal that came meanwhile |
+| `MUTANT_EXPIRE_ALL` | `TEST_EXPIRE_ALL` | An expired `chanAll` wakes those that waited behind it |
+
+The trace of a failure is the lost wake, step by step
+(`spin -DMUTANT_STALE -t -p chanWake.pml`, after `./pan` has failed). It was
+written after those faults were found by other means: it shows what a model has
+to have in it to find them, not that a model did.
+
 **chanStrFIFO.pml** - Fixed-size FIFO Store (1,226-1,250 states):
 
 | Property | Result | Description |
@@ -576,7 +630,7 @@ receiver never counts more than the sender sent. Neither asserts that
 everything sent is eventually received, which a shutdown may legitimately
 cut short.
 
-The models verify that the lock ladder pattern (acquire locks in ascending order, retry on trylock failure) prevents deadlocks, that chanAll's all-or-nothing semantics hold under concurrent interference, that the Store implementations maintain FIFO ordering and data integrity, and that chanBlb properly coordinates shutdown and cleanup across egress/ingress threads.
+Within what they model, the models verify that the lock ladder pattern (acquire locks in ascending order, retry on trylock failure) prevents deadlocks, that chanAll's all-or-nothing semantics hold under concurrent interference, that the Store implementations maintain FIFO ordering and data integrity, and that chanBlb properly coordinates shutdown and cleanup across egress/ingress threads.
 
 #### Runtime Verification
 
@@ -623,7 +677,7 @@ The following invariants are maintained by the implementation:
 
 #### Informal Verification with squint
 
-Testing parallel code is as hard as writing it, bugs hide in rare interleavings. To validate this implementation the [squint](#Examples) example implements [McIlroy's "Squinting at Power Series"](https://swtch.com/~rsc/thread/squint.pdf), a deliberately pathological parallel algorithm. It spawns threads dynamically, uses demand Channels to prevent thread explosion, and performs atomic multi-Channel operations throughout. Execution order is completely unpredictable, varying with core count, load, and scheduler decisions. Yet after all the chaos (threads creating, exiting, Channels opening, shutting, closing) the program must produce the correct coefficients of the tangent power series. It does. This is the proof that the lock ladder (acquire ascending, release descending) prevents deadlocks and that chanAll's all-or-nothing semantics hold under pressure.
+Testing parallel code is as hard as writing it, bugs hide in rare interleavings. To validate this implementation the [squint](#Examples) example implements [McIlroy's "Squinting at Power Series"](https://swtch.com/~rsc/thread/squint.pdf), a deliberately pathological parallel algorithm. It spawns threads dynamically, uses demand Channels to prevent thread explosion, and performs atomic multi-Channel operations throughout. Execution order is completely unpredictable, varying with core count, load, and scheduler decisions. Yet after all the chaos (threads creating, exiting, Channels opening, shutting, closing) the program must produce the correct coefficients of the tangent power series. It does. This is evidence, not proof, that the lock ladder (acquire ascending, release descending) prevents deadlocks and that chanAll's all-or-nothing semantics hold under pressure: a run shows only the interleavings it met, and squint was correct all the while `chan.c` had the lost wakes [above](#formal-verification-with-spin).
 
 ### Building
 

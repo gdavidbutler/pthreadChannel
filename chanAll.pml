@@ -30,8 +30,8 @@
  *                         waiter queues and wake-one (not broadcast)
  *
  * The fairness scenario is where the two arrival rules are separated:
- *   arriving  (chan.c:492)  CanGet && (chanGe || !chanPe)
- *   post-wake (chan.c:827)  CanGet
+ *   arriving   CanGet && (chanGe || !chanPe)
+ *   post-wake  CanGet
  * The clause is deliberately ABSENT after a wake. Re-applying it there
  * deadlocks the Channel -- the woken thread goes behind waiters that were
  * not woken, and the item it was handed is never taken. That is checked by
@@ -149,8 +149,8 @@ byte pq[NCHANS * NPROC];
  * on its own side, or somebody is queued on the OTHER side. That second
  * disjunct is the documented escape from strict arrival order: the opposite
  * waiter is about to change the Store anyway, so barging costs nothing.
- *   chan.c:492  CanGet && (chanGe || !chanPe)
- *   chan.c:528  CanPut && (chanPe || !chanGe)
+ *   Get  CanGet && (chanGe || !chanPe)
+ *   Put  CanPut && (chanPe || !chanGe)
  */
 byte nq_get[NCHANS];
 byte nq_put[NCHANS];
@@ -877,7 +877,7 @@ proctype single_putter_1() {
  *
  * Two blocking Gets and two blocking Puts on ONE Channel. No extra arriving
  * thread is needed, because a WOKEN thread IS an arrival: chan.c's WAKE
- * dequeues the waiter it signals (chan.c:215-221), so when that thread next
+ * dequeues the waiter it signals, so when that thread next
  * looks at the Channel it holds no place in line.
  *
  * The interleaving that matters:
@@ -973,7 +973,7 @@ inline fair_op(c, o, who) {
         signalled[who] = false;
         unlock_chan(c);
         signalled[who];
-        /* Woken. chan.c's post-wait rescan (chan.c:827) tests the Store
+        /* Woken. chan.c's post-wait rescan tests the Store
          * ONLY -- it does not re-apply the arrival-order clause. The item
          * was handed to us; sending us behind waiters who were not woken
          * would leave it untaken. */

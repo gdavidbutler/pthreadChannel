@@ -19,7 +19,6 @@
  */
 
 #include <pthread.h>
-#include <sched.h>
 #include "chan.h"
 
 static void *(*ChanA)(void *, unsigned long);
@@ -38,8 +37,10 @@ chanInit(
 /* internal thread rendezvous */
 typedef struct {
   chan_t **s;        /* signaled chans */
+  chanArr_t *wa;     /* what it is waiting for */
   unsigned int ss;   /* signaled size */
   unsigned int st;   /* signaled tail */
+  unsigned int wt;   /* wa count */
   unsigned int c;    /* chan queue reference count */
   int e;             /* thread exists */
   int w;             /* thread is waiting */
@@ -112,6 +113,8 @@ gCpr(
       return (0);
     }
     p->s = 0;
+    p->wa = 0;
+    p->wt = 0;
     p->ss = p->st = 0;
     p->c = 0;
     p->e = 1;
@@ -167,6 +170,23 @@ static const unsigned int chanEe = 0x04; /* is empty to differentiate h==t */
 static const unsigned int chanUe = 0x08; /* is empty to differentiate h==t */
 static const unsigned int chanHe = 0x10; /* is empty to differentiate h==t */
 static const unsigned int chanSu = 0x80; /* is shutdown */
+
+/* is a waiting thread waiting for this?  Its place in a queue outlives its wait */
+static int
+waits(
+  cpr_t *p
+ ,chan_t *c
+ ,unsigned int f
+){
+  chanArr_t *a;
+  unsigned int i;
+
+  for (a = p->wa, i = p->wt; i; --i, ++a)
+    if (a->c == c && a->o == (f == chanHe ? chanOpSht : f == chanGe || f == chanEe ? chanOpGet : chanOpPut)
+     && (f == chanHe || !a->v == (f == chanEe || f == chanUe)))
+      return (1);
+  return (0);
+}
 
 /* find "me" in a queue else make room if needed and ... */
 #define FIND_ELSE(F,V,G) do {\
@@ -226,7 +246,7 @@ static const unsigned int chanSu = 0x80; /* is shutdown */
       pthread_mutex_lock(&p->m);\
       --p->c;\
     }\
-    if (p->w && !pthread_cond_signal(&p->r)) {\
+    if (p->w && waits(p, c, F) && !pthread_cond_signal(&p->r)) {\
       for (l = 0; l < p->st && *(p->s + l) != c; ++l);\
       if (l == p->st && l < p->ss)\
         *(p->s + p->st++) = c;\
@@ -366,6 +386,10 @@ void
 chanClose(
   chan_t *c
 ){
+  cpr_t *m;
+  cpr_t *p;
+  unsigned int l;
+
   if (!c)
     return;
   pthread_mutex_lock(&c->m);
@@ -374,21 +398,13 @@ chanClose(
     pthread_mutex_unlock(&c->m);
     return;
   }
-  while ((c->l & (chanGe | chanPe | chanEe | chanUe | chanHe)) != (chanGe | chanPe | chanEe | chanUe | chanHe)) {
-    cpr_t *m;
-    cpr_t *p;
-    unsigned int l;
-
-    m = 0;
-    WAKE(chanGe, g, 1, ;);
-    WAKE(chanPe, p, 1, ;);
-    WAKE(chanEe, e, 1, ;);
-    WAKE(chanUe, u, 1, ;);
-    WAKE(chanHe, h, 1, ;);
-    pthread_mutex_unlock(&c->m);
-    sched_yield();
-    pthread_mutex_lock(&c->m);
-  }
+  /* no thread waits, the last reference is closed: these are places left behind */
+  m = 0;
+  WAKE(chanGe, g, 1, ;);
+  WAKE(chanPe, p, 1, ;);
+  WAKE(chanEe, e, 1, ;);
+  WAKE(chanUe, u, 1, ;);
+  WAKE(chanHe, h, 1, ;);
   ChanF(c->g);
   ChanF(c->p);
   ChanF(c->e);
@@ -614,6 +630,7 @@ lock1:
   }
   if (i < t) {
 unlock1:
+    j = i;
     while (i) switch ((a + --i)->o) {
 
     case chanOpNop:
@@ -627,7 +644,10 @@ unlock1:
       pthread_mutex_unlock(&c->m);
       break;
     }
-    sched_yield();
+    /* wait for the one that refused: a yield need not let its holder run */
+    c = (a + j)->c;
+    pthread_mutex_lock(&c->m);
+    pthread_mutex_unlock(&c->m);
     goto lock1;
 fnd1:
     j = i;
@@ -774,10 +794,12 @@ fndPut1:
     }
   }
   for (;;) {
+    m->wa = a;
+    m->wt = t;
     m->w = 1;
     m->st = 0;
     if (w > 0) {
-      if (pthread_cond_timedwait(&m->r, &m->m, &s)) {
+      if (pthread_cond_timedwait(&m->r, &m->m, &s) && !m->st) {
         m->w = 0;
         pthread_mutex_unlock(&m->m);
         for (i = 0; i < t && ((a + i)->o == chanOpNop || !(a + i)->c); ++i);
@@ -852,6 +874,7 @@ lock2:
     }
     if (i < t) {
 unlock2:
+      j = i;
       while (i) switch ((a + --i)->o) {
 
       case chanOpNop:
@@ -865,7 +888,10 @@ unlock2:
         pthread_mutex_unlock(&c->m);
         break;
       }
-      sched_yield();
+      /* wait for the one that refused: a yield need not let its holder run */
+      c = (a + j)->c;
+      pthread_mutex_lock(&c->m);
+      pthread_mutex_unlock(&c->m);
       goto lock2;
 fnd2:
       j = i;
@@ -1123,6 +1149,7 @@ lock1:
   }
   if (i < t) {
 unlock1:
+    j = i;
     while (i) switch ((a + --i)->o) {
 
     case chanOpNop:
@@ -1136,7 +1163,10 @@ unlock1:
       pthread_mutex_unlock(&c->m);
       break;
     }
-    sched_yield();
+    /* wait for the one that refused: a yield need not let its holder run */
+    c = (a + j)->c;
+    pthread_mutex_lock(&c->m);
+    pthread_mutex_unlock(&c->m);
     goto lock1;
   }
   if (!k)
@@ -1368,12 +1398,44 @@ fndPut1:
     }
   }
   for (;;) {
+    m->wa = a;
+    m->wt = t;
     m->w = 1;
     m->st = 0;
     if (w > 0) {
-      if (pthread_cond_timedwait(&m->r, &m->m, &s)) {
+      if (pthread_cond_timedwait(&m->r, &m->m, &s) && !m->st) {
         m->w = 0;
         pthread_mutex_unlock(&m->m);
+        /* those behind waited for this to go on; its own places are now as any other's */
+        m = 0;
+        for (i = 0; i < t; ++i) switch ((a + i)->o) {
+
+        case chanOpNop:
+        case chanOpSht:
+          break;
+
+        case chanOpGet:
+          if (!(c = (a + i)->c))
+            break;
+          pthread_mutex_lock(&c->m);
+          if (!(a + i)->v)
+            WAKE(chanEe, e, 1, break;);
+          else
+            WAKE(chanGe, g, c->t & chanSsCanGet, break;);
+          pthread_mutex_unlock(&c->m);
+          break;
+
+        case chanOpPut:
+          if (!(c = (a + i)->c))
+            break;
+          pthread_mutex_lock(&c->m);
+          if (!(a + i)->v)
+            WAKE(chanUe, u, 1, break;);
+          else
+            WAKE(chanPe, p, c->t & chanSsCanPut, break;);
+          pthread_mutex_unlock(&c->m);
+          break;
+        }
         return (chanAlTmo);
       }
     } else
@@ -1448,6 +1510,7 @@ lock2:
     }
     if (i < t) {
 unlock2:
+      j = i;
       while (i) switch ((a + --i)->o) {
 
       case chanOpNop:
@@ -1461,7 +1524,10 @@ unlock2:
         pthread_mutex_unlock(&c->m);
         break;
       }
-      sched_yield();
+      /* wait for the one that refused: a yield need not let its holder run */
+      c = (a + j)->c;
+      pthread_mutex_lock(&c->m);
+      pthread_mutex_unlock(&c->m);
       goto lock2;
     }
     if (j & 2) {
