@@ -34,53 +34,64 @@ chanInit(
   ChanF = f;
 }
 
-/* internal thread rendezvous */
-typedef struct {
-  chan_t **s;        /* signaled chans */
-  chanArr_t *wa;     /* what it is waiting for */
-  unsigned int ss;   /* signaled size */
-  unsigned int st;   /* signaled tail */
-  unsigned int wt;   /* wa count */
-  unsigned int c;    /* chan queue reference count */
-  int e;             /* thread exists */
-  int w;             /* thread is waiting */
-  pthread_mutex_t m;
-  pthread_condattr_t a;
+/* a thread and its places in line, one for each of the array it waits on */
+typedef struct cpr {
+  struct plc *p;     /* places */
+  unsigned int ps;   /* places size */
+  unsigned int pt;   /* places in use */
+  int u;             /* is up: woken, and yet to look */
+  pthread_mutex_t m; /* to set u, by one that holds the lock of a Channel this is in line at */
   pthread_cond_t r;
 } cpr_t;
 
-static void
-dCpr(
-  cpr_t *p
-){
-  if (p->e || p->c)
-    pthread_mutex_unlock(&p->m);
-  else {
-    pthread_cond_destroy(&p->r);
-    pthread_condattr_destroy(&p->a);
-    pthread_mutex_unlock(&p->m);
-    pthread_mutex_destroy(&p->m);
-    ChanF(p->s);
-    ChanF(p);
-  }
-}
+/* a place in a line of a Channel, under the lock of that Channel */
+struct plc {
+  struct plc *n;     /* next to arrive */
+  struct plc *b;     /* before */
+  cpr_t *m;
+  chan_t *c;         /* 0: not in line */
+  unsigned char l;   /* which line */
+  unsigned char a;   /* of a chanAll */
+  unsigned char s;   /* below */
+};
+
+/* place states */
+enum {
+  plcWait            /* asleep */
+ ,plcWoke            /* woken, and yet to look */
+ ,plcPass            /* asleep: a chanAll that could go, but for another Channel, and that one will wake it */
+};
+
+/* lines */
+enum {
+  linGet
+ ,linPut
+ ,linGetE            /* monitors */
+ ,linPutE
+ ,linShtE
+ ,linCnt
+};
 
 static void
-cdCpr(
+dCpr(
   void *v
 ){
-  pthread_mutex_lock(&((cpr_t *)v)->m);
-  ((cpr_t *)v)->e = 0;
-  dCpr((cpr_t *)v);
+#define V ((cpr_t *)v)
+  pthread_cond_destroy(&V->r);
+  pthread_mutex_destroy(&V->m);
+  ChanF(V->p);
+  ChanF(v);
+#undef V
 }
 
 static pthread_key_t Cpr;
+static int CprE; /* no key */
 
 static void
 cCpr(
   void
 ){
-  pthread_key_create(&Cpr, cdCpr);
+  CprE = pthread_key_create(&Cpr, dCpr);
 }
 
 static cpr_t *
@@ -90,40 +101,35 @@ gCpr(
   static pthread_once_t o = PTHREAD_ONCE_INIT;
   cpr_t *p;
 
-  if (pthread_once(&o, cCpr))
+  if (pthread_once(&o, cCpr) || CprE)
     return (0);
   if (!(p = pthread_getspecific(Cpr))) {
-    if (!(p = ChanA(0, sizeof (*p)))
-     || pthread_mutex_init(&p->m, 0)) {
+    pthread_condattr_t b;
+    int i;
+
+    if (!(p = ChanA(0, sizeof (*p))))
+      return (0);
+    if (pthread_mutex_init(&p->m, 0)) {
       ChanF(p);
       return (0);
     }
-    if (pthread_condattr_init(&p->a)) {
-      pthread_mutex_destroy(&p->m);
-      ChanF(p);
-      return (0);
-    }
+    if (!(i = pthread_condattr_init(&b))) {
 #ifdef HAVE_CONDATTR_SETCLOCK
-    pthread_condattr_setclock(&p->a, CLOCK_MONOTONIC);
+      if (!(i = pthread_condattr_setclock(&b, CLOCK_MONOTONIC)))
 #endif
-    if (pthread_cond_init(&p->r, &p->a)) {
-      pthread_condattr_destroy(&p->a);
+        i = pthread_cond_init(&p->r, &b);
+      pthread_condattr_destroy(&b);
+    }
+    if (i) {
       pthread_mutex_destroy(&p->m);
       ChanF(p);
       return (0);
     }
-    p->s = 0;
-    p->wa = 0;
-    p->wt = 0;
-    p->ss = p->st = 0;
-    p->c = 0;
-    p->e = 1;
-    p->w = 0;
+    p->p = 0;
+    p->ps = p->pt = 0;
+    p->u = 0;
     if (pthread_setspecific(Cpr, p)) {
-      pthread_cond_destroy(&p->r);
-      pthread_condattr_destroy(&p->a);
-      pthread_mutex_destroy(&p->m);
-      ChanF(p);
+      dCpr(p);
       return (0);
     }
   }
@@ -132,182 +138,270 @@ gCpr(
 
 /* chan */
 struct chan {
-  chanSi_t i;      /* store implementation function */
-  chanSd_t d;      /* store deallocation function */
-  void (*s)(void*);/* if no store implementation/deallocation, item deallocation function */
-  void *v;         /* if store implementation, store context else value */
-  cpr_t **g;       /* get circular queue */
-  cpr_t **p;       /* put circular queue */
-  cpr_t **e;       /* get event circular queue */
-  cpr_t **u;       /* put event circular queue */
-  cpr_t **h;       /* shutdown event circular queue */
-  unsigned int gs; /* queue size */
-  unsigned int gh; /* queue head */
-  unsigned int gt; /* queue tail */
-  unsigned int ps; /* queue size */
-  unsigned int ph; /* queue head */
-  unsigned int pt; /* queue tail */
-  unsigned int es; /* queue size */
-  unsigned int eh; /* queue head */
-  unsigned int et; /* queue tail */
-  unsigned int us; /* queue size */
-  unsigned int uh; /* queue head */
-  unsigned int ut; /* queue tail */
-  unsigned int hs; /* queue size */
-  unsigned int hh; /* queue head */
-  unsigned int ht; /* queue tail */
-  unsigned int c;  /* open count */
-  unsigned int l;  /* below chan bit flags */
-  chanSs_t t;      /* store status */
+  chanSi_t i;              /* store implementation function */
+  chanSd_t d;              /* store deallocation function */
+  void (*s)(void*);        /* if no store implementation/deallocation, item deallocation function */
+  void *v;                 /* if store implementation, store context else value */
+  struct plc *h[linCnt];   /* lines, by arrival: heads */
+  struct plc *e[linCnt];   /* and ends */
+  unsigned int c;          /* open count */
+  unsigned int l;          /* is shutdown */
+  chanSs_t t;              /* store status */
   pthread_mutex_t m;
 };
 
-/* chan bit flags */
-/* NOTE: chanGe and chanPe map to chanSw_t */
-static const unsigned int chanGe = 0x01; /* is empty to differentiate h==t */
-static const unsigned int chanPe = 0x02; /* is empty to differentiate h==t */
-static const unsigned int chanEe = 0x04; /* is empty to differentiate h==t */
-static const unsigned int chanUe = 0x08; /* is empty to differentiate h==t */
-static const unsigned int chanHe = 0x10; /* is empty to differentiate h==t */
-static const unsigned int chanSu = 0x80; /* is shutdown */
-
-/* is a waiting thread waiting for this?  Its place in a queue outlives its wait */
+/*
+ * What a Channel means, in can(): may "me" (0: not in line), here, now
+ *  0: not go, 1: operate, 2: go for an event
+ *
+ * A Get or a Put waits in line: it is for the first there, unless the opposite waits too, then enough is flowing.
+ * Nothing makes two threads name their Channels in the same order: were a chanAll to hold up those behind it,
+ * two could each be ahead of the other.  So it holds nobody up.
+ * A monitor waits for a state: a Put waits and there is no room, or a Get waits and there is no item.
+ */
 static int
-waits(
-  cpr_t *p
- ,chan_t *c
- ,unsigned int f
-){
-  chanArr_t *a;
-  unsigned int i;
-
-  for (a = p->wa, i = p->wt; i; --i, ++a)
-    if (a->c == c && a->o == (f == chanHe ? chanOpSht : f == chanGe || f == chanEe ? chanOpGet : chanOpPut)
-     && (f == chanHe || !a->v == (f == chanEe || f == chanUe)))
-      return (1);
-  return (0);
-}
-
-/* find "me" in a queue else make room if needed and ... */
-#define FIND_ELSE(F,V,G) do {\
-  if (!(c->l & F)) {\
-    k = c->V##h;\
-    do {\
-      if (*(c->V + k) == m)\
-        goto G;\
-      if (++k == c->V##s)\
-        k = 0;\
-    } while (k != c->V##t);\
-    if (c->V##h == c->V##t) {\
-      if (!(v = ChanA(c->V, (c->V##s + 1) * sizeof (*c->V)))) {\
-        fl = i;\
-        goto exit;\
-      }\
-      c->V = v;\
-      if ((k = c->V##s - c->V##h))\
-        for (q = c->V + c->V##h + k; k; --k, --q)\
-          *q = *(q - 1);\
-      ++c->V##h;\
-      ++c->V##s;\
-    }\
-  }\
-} while (0)
-
-/* ... insert "me" at the tail of the queue */
-#define INSERT_AT_TAIL(F,V) do {\
-  ++m->c;\
-  *(c->V + c->V##t) = m;\
-  if (c->V##s != 1 && ++c->V##t == c->V##s)\
-    c->V##t = 0;\
-  c->l &= ~F;\
-} while (0)
-
-/* ... insert "me" at the head of the queue */
-#define INSERT_AT_HEAD(F,V) do {\
-  ++m->c;\
-  if (!c->V##h)\
-    c->V##h = c->V##s;\
-  *(c->V + --c->V##h) = m;\
-  c->l &= ~F;\
-} while (0)
-
-/* dequeue and wakeup "other" thread(s) */
-#define WAKE(F,V,W,B) do {\
-  while (!(c->l & F) && W) {\
-    p = *(c->V + c->V##h);\
-    if (++c->V##h == c->V##s)\
-      c->V##h = 0;\
-    if (c->V##h == c->V##t)\
-      c->l |= F;\
-    if (p == m) {\
-      --p->c;\
-      continue;\
-    } else {\
-      pthread_mutex_lock(&p->m);\
-      --p->c;\
-    }\
-    if (p->w && waits(p, c, F) && !pthread_cond_signal(&p->r)) {\
-      for (l = 0; l < p->st && *(p->s + l) != c; ++l);\
-      if (l == p->st && l < p->ss)\
-        *(p->s + p->st++) = c;\
-      pthread_mutex_unlock(&p->m);\
-      B\
-    } else\
-      dCpr(p);\
-  }\
-} while (0)
-
-static void
-shut(
+can(
   chan_t *c
+ ,chanArr_t *a
+ ,struct plc *p
 ){
-  cpr_t *m;
-  cpr_t *p;
-  unsigned int l;
+  struct plc *q;
+  int g;
 
-  if (c->l & chanSu)
-    return;
-  c->l |= chanSu;
-  m = 0;
-  WAKE(chanGe, g, 1, ;);
-  WAKE(chanPe, p, 1, ;);
-  WAKE(chanEe, e, 1, ;);
-  WAKE(chanUe, u, 1, ;);
-  WAKE(chanHe, h, 1, ;);
-}
-
-/* Store callback to update chanSs_t and wake threads */
-static int
-chanWake(
-  chan_t *c
- ,chanSs_t s
-){
-  cpr_t *m;
-  cpr_t *p;
-  unsigned int l;
-
-  if (!c)
-    return (1);
-  pthread_mutex_lock(&c->m);
-  if (!c->i || c->l & chanSu) {
-    pthread_mutex_unlock(&c->m);
-    return (1);
+  if (a->o == chanOpSht)
+    return (c->l ? 2 : 0);
+  g = a->o == chanOpGet;
+  if (c->l)
+    return (g && a->v && c->t & chanSsCanGet ? 1 : 2);
+  if (!a->v) {
+    if (c->t & (g ? chanSsCanPut : chanSsCanGet) || !(q = c->h[g ? linPut : linGet]))
+      return (0);
+    if (p) /* not for its own */
+      for (; q && q->m == p->m; q = q->n);
+    return (q ? 2 : 0);
   }
-  if (!s)
-    shut(c);
-  else {
-    m = 0;
-    if (s & chanSsCanGet && !(c->t & chanSsCanGet)) {
-      c->t |= chanSsCanGet;
-      WAKE(chanGe, g, c->t & chanSsCanGet, break;);
+  if (!(c->t & (g ? chanSsCanGet : chanSsCanPut)))
+    return (0);
+  for (q = c->h[g ? linGet : linPut]; q && q != p && q->a; q = q->n);
+  if (!q || q == p)
+    return (1);
+  q = c->h[g ? linPut : linGet];
+  if (p)
+    for (; q && q->m == p->m; q = q->n);
+  return (q != 0);
+}
+
+/*
+ * How a Channel delivers that, in tell(): whenever anything here has changed, those that now can go are woken
+ *
+ * An event is for all that monitor it.
+ * An item, or room for one, is for the next only, so there is no thundering herd:
+ * but one that looked and could not go, for another Channel, is passed by.
+ * A thread woken keeps its place until it goes or leaves, and tells again when it does, or when it can not go.
+ */
+static void
+tell(
+  chan_t *c
+){
+  struct plc *p;
+  struct plc *q;
+  unsigned int i;
+  enum {
+    no
+   ,one
+   ,all
+  } s;
+
+  for (i = 0; i < linCnt; ++i) if ((p = c->h[i])) {
+    q = 0;
+    s = no;
+    switch (i) {
+
+    case linGet:
+      s = c->t & chanSsCanGet ? one : c->l ? all : no;
+      break;
+
+    case linPut:
+      s = c->l ? all : c->t & chanSsCanPut ? one : no;
+      break;
+
+    case linGetE:
+      s = c->l || (!(c->t & chanSsCanPut) && (q = c->h[linPut])) ? all : no;
+      break;
+
+    case linPutE:
+      s = c->l || (!(c->t & chanSsCanGet) && (q = c->h[linGet])) ? all : no;
+      break;
+
+    case linShtE:
+      s = c->l ? all : no;
+      break;
     }
-    if (s & chanSsCanPut && !(c->t & chanSsCanPut)) {
-      c->t |= chanSsCanPut;
-      WAKE(chanPe, p, c->t & chanSsCanPut, break;);
+    if (!s)
+      continue;
+    for (; p; p = p->n) {
+      if (s == one) {
+        if (p->s == plcPass)
+          continue;
+        if (p->s != plcWait)
+          break;
+      } else if (p->s == plcWoke)
+        continue;
+      else if (q) { /* not for its own */
+        struct plc *o;
+
+        for (o = q; o && o->m == p->m; o = o->n);
+        if (!o)
+          continue;
+      }
+      p->s = plcWoke;
+      pthread_mutex_lock(&p->m->m);
+      if (!p->m->u) {
+        p->m->u = 1;
+        pthread_cond_signal(&p->m->r);
+      }
+      pthread_mutex_unlock(&p->m->m);
+      if (s == one)
+        break;
     }
+  }
+}
+
+/* get in line */
+static void
+join(
+  chan_t *c
+ ,struct plc *p
+ ,unsigned int i
+){
+  p->c = c;
+  p->l = i;
+  p->n = 0;
+  if ((p->b = c->e[i]))
+    p->b->n = p;
+  else
+    c->h[i] = p;
+  c->e[i] = p;
+}
+
+/* and out */
+static void
+part(
+  struct plc *p
+){
+  if (p->n)
+    p->n->b = p->b;
+  else
+    p->c->e[p->l] = p->b;
+  if (p->b)
+    p->b->n = p->n;
+  else
+    p->c->h[p->l] = p->n;
+  p->c = 0;
+}
+
+/* a wait that expired or was cancelled: "me" leaves every line, and tells
+ * It may have been woken: then those behind it have only this to go by.
+ * No other lock is held while that of a Channel is waited for.
+ */
+static void
+quit(
+  void *v
+){
+#define V ((cpr_t *)v)
+  struct plc *p;
+  chan_t *c;
+
+  for (p = V->p; p < V->p + V->pt; ++p) if ((c = p->c)) {
+    pthread_mutex_lock(&c->m);
+    part(p);
+    tell(c);
+    pthread_mutex_unlock(&c->m);
+  }
+#undef V
+}
+
+/* cancelled in the wait: its mutex is held again */
+static void
+dead(
+  void *v
+){
+#define V ((cpr_t *)v)
+  pthread_mutex_unlock(&V->m);
+  quit(v);
+#undef V
+}
+
+/* the wait itself, the only place in here a thread can be cancelled: 0 woken */
+static int
+rest(
+  cpr_t *m
+ ,const struct timespec *s
+){
+  int i;
+
+  i = 0;
+  pthread_cleanup_push(dead, m);
+  while (!m->u && !i)
+    if (s)
+      i = pthread_cond_timedwait(&m->r, &m->m, s);
+    else
+      i = pthread_cond_wait(&m->r, &m->m);
+  pthread_cleanup_pop(0);
+  i = !m->u;
+  pthread_mutex_unlock(&m->m);
+  return (i);
+}
+
+/* a Store operation, and what follows from it
+ * It is told if Gets or Puts wait, but not of those woken and on their way.
+ * Asked, it is told if any is to come: those on their way are, and not those that could go but for another Channel.
+ * No Store is left half way by a cancel, here, in chanCreate and in chanClose.
+ */
+static void
+oper(
+  chan_t *c
+ ,chanSo_t o
+ ,void **v
+){
+  struct plc *g;
+  struct plc *p;
+  int x;
+
+  if (c->i) {
+    for (g = c->h[linGet]; g && g->s == (o == chanSoNop ? plcPass : plcWoke); g = g->n);
+    for (p = c->h[linPut]; p && p->s == (o == chanSoNop ? plcPass : plcWoke); p = p->n);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &x);
+    c->t = c->i(c->v, o, (g ? 0 : chanSwNoGet) | (p ? 0 : chanSwNoPut), v);
+    pthread_setcancelstate(x, &x);
+  } else if (o == chanSoGet) {
+    *v = c->v;
+    c->t = chanSsCanPut;
+  } else {
+    c->v = *v;
+    c->t = chanSsCanGet;
+  }
+  if (!c->t)
+    c->l = 1;
+}
+
+/* Store callback: it has changed, so ask it.  Not one that ended itself, returning zero */
+static void
+chanWake(
+  void *v
+){
+  chan_t *c;
+
+  if (!(c = v))
+    return;
+  pthread_mutex_lock(&c->m);
+  if (!c->i)
+    c->t = chanSsNone; /* not yet there: chanCreate asks */
+  else if (c->t) {
+    oper(c, chanSoNop, 0);
+    tell(c);
   }
   pthread_mutex_unlock(&c->m);
-  return (0);
 }
 
 chan_t *
@@ -317,45 +411,54 @@ chanCreate(
  ,...
 ){
   chan_t *c;
+  unsigned int i;
 
   if (!ChanA || !ChanF || !(c = ChanA(0, sizeof (*c))))
     return (0);
-  c->p = c->e = c->u = c->h = 0;
-  if (!(c->g = ChanA(0, sizeof (*c->g)))
-   || !(c->p = ChanA(0, sizeof (*c->p)))
-   || !(c->e = ChanA(0, sizeof (*c->e)))
-   || !(c->u = ChanA(0, sizeof (*c->u)))
-   || !(c->h = ChanA(0, sizeof (*c->h)))
-   || pthread_mutex_init(&c->m, 0)) {
-error:
-    ChanF(c->h);
-    ChanF(c->u);
-    ChanF(c->e);
-    ChanF(c->p);
-    ChanF(c->g);
+  if (pthread_mutex_init(&c->m, 0)) {
     ChanF(c);
     return (0);
   }
+  for (i = 0; i < linCnt; ++i)
+    c->h[i] = c->e[i] = 0;
+  c->c = 0;
+  c->l = 0;
+  c->t = 0;
   c->i = 0;
   c->d = 0;
   c->s = s;
   if (a) {
+    chanSs_t t;
+    chanSd_t d;
+    chanSi_t n;
+    void *v;
     va_list l;
+    int x;
 
+    d = 0;
+    n = 0;
+    v = 0;
     va_start(l, a);
-    c->t = a(ChanA, ChanF, c->s, (int(*)(void*,chanSs_t))chanWake, c, &c->d, &c->i, &c->v, l);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &x);
+    t = a(ChanA, ChanF, c->s, chanWake, c, &d, &n, &v, l);
+    pthread_setcancelstate(x, &x);
     va_end(l);
-    if (!c->t || !c->d || !c->i) {
+    if (!t || !n) {
       pthread_mutex_destroy(&c->m);
-      goto error;
+      ChanF(c);
+      return (0);
     }
+    pthread_mutex_lock(&c->m);
+    c->d = d;
+    c->i = n;
+    c->v = v;
+    if (c->t) /* woken already: that may be newer */
+      oper(c, chanSoNop, 0);
+    else
+      c->t = t;
+    pthread_mutex_unlock(&c->m);
   } else
     c->t = chanSsCanPut;
-  c->gs = c->ps = c->es = c->us = c->hs = 1;
-  c->gh = c->ph = c->eh = c->uh = c->hh = 0;
-  c->gt = c->pt = c->et = c->ut = c->ht = 0;
-  c->c = 0;
-  c->l = chanGe | chanPe | chanEe | chanUe | chanHe;
   return (c);
 }
 
@@ -378,7 +481,10 @@ chanShut(
   if (!c)
     return;
   pthread_mutex_lock(&c->m);
-  shut(c);
+  if (!c->l) {
+    c->l = 1;
+    tell(c);
+  }
   pthread_mutex_unlock(&c->m);
 }
 
@@ -386,9 +492,8 @@ void
 chanClose(
   chan_t *c
 ){
-  cpr_t *m;
-  cpr_t *p;
-  unsigned int l;
+  chanSs_t t;
+  int x;
 
   if (!c)
     return;
@@ -398,25 +503,17 @@ chanClose(
     pthread_mutex_unlock(&c->m);
     return;
   }
-  /* no thread waits, the last reference is closed: these are places left behind */
-  m = 0;
-  WAKE(chanGe, g, 1, ;);
-  WAKE(chanPe, p, 1, ;);
-  WAKE(chanEe, e, 1, ;);
-  WAKE(chanUe, u, 1, ;);
-  WAKE(chanHe, h, 1, ;);
-  ChanF(c->g);
-  ChanF(c->p);
-  ChanF(c->e);
-  ChanF(c->u);
-  ChanF(c->h);
+  t = c->t; /* a thread of the Store may still wake it, until its deallocation */
   pthread_mutex_unlock(&c->m);
-  if (c->d)
-    c->d(c->v, c->t);
-  else if (c->s && c->t & chanSsCanGet)
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &x);
+  if (c->i) {
+    if (c->d)
+      c->d(c->v, t);
+  } else if (c->s && t & chanSsCanGet)
     c->s(c->v);
   pthread_mutex_destroy(&c->m);
   ChanF(c);
+  pthread_setcancelstate(x, &x);
 }
 
 unsigned int
@@ -450,6 +547,108 @@ chanOp(
   return chanOsNop;
 }
 
+/* the entries that name a Channel to operate on */
+#define EACH(I) for (I = 0; I < t; ++I) if ((a + I)->o != chanOpNop && (c = (a + I)->c))
+
+/* does an earlier entry name the same Channel? */
+static int
+same(
+  chanArr_t *a
+ ,unsigned int i
+){
+  chan_t *c;
+
+  c = (a + i)->c;
+  while (i--)
+    if ((a + i)->c == c && (a + i)->o != chanOpNop)
+      return (1);
+  return (0);
+}
+
+/* the Channels, each once */
+#define ONCE(I) EACH(I) if (!same(a, I))
+
+/* lock them all: holding some, wait for none */
+#define LOCK do {\
+  chan_t *d;\
+  for (d = 0;;) {\
+    if (d)\
+      pthread_mutex_lock(&d->m); /* the one that refused: a yield need not let its holder run */\
+    k = t;\
+    ONCE(i) if (c != d) {\
+      if (!d) {\
+        pthread_mutex_lock(&c->m);\
+        d = c;\
+      } else if (pthread_mutex_trylock(&c->m)) {\
+        k = i;\
+        break;\
+      }\
+    }\
+    if (k == t)\
+      break;\
+    pthread_mutex_unlock(&d->m);\
+    ONCE(i) if (i < k && c != d)\
+      pthread_mutex_unlock(&c->m);\
+    d = (a + k)->c;\
+  }\
+} while (0)
+
+/* all are locked and "me" can not go: get in line, the first time, tell, and unlock
+ * While all are locked no other can set u.  Its mutex is held from before the first is unlocked until rest().
+ */
+#define WAIT(A) do {\
+  if (!m) {\
+    if (w > 0) {\
+      static const long nsps = 1000000000L;\
+\
+      if (\
+        CLOCK\
+      )\
+        goto error;\
+      s.tv_sec += w / nsps;\
+      s.tv_nsec += w % nsps;\
+      if (s.tv_nsec >= nsps) {\
+        ++s.tv_sec;\
+        s.tv_nsec -= nsps;\
+      }\
+    }\
+    if (!(m = gCpr()))\
+      goto error;\
+    if (t > m->ps) {\
+      struct plc *p;\
+\
+      if (!(p = ChanA(m->p, t * sizeof (*m->p))))\
+        goto error;\
+      m->p = p;\
+      m->ps = t;\
+    }\
+    m->pt = t;\
+    for (i = 0; i < t; ++i)\
+      (m->p + i)->c = 0;\
+    EACH(i) {\
+      (m->p + i)->m = m;\
+      (m->p + i)->a = A;\
+      join(c, m->p + i, (a + i)->o == chanOpSht ? linShtE\
+       : (a + i)->o == chanOpGet ? (a + i)->v ? linGet : linGetE\
+       : (a + i)->v ? linPut : linPutE);\
+    }\
+  }\
+  EACH(i)\
+    (m->p + i)->s = can(c, a + i, m->p + i) ? plcPass : plcWait;\
+  m->u = 0;\
+  ONCE(i)\
+    tell(c);\
+  pthread_mutex_lock(&m->m);\
+  ONCE(i)\
+    pthread_mutex_unlock(&c->m);\
+} while (0)
+
+#ifdef HAVE_CONDATTR_SETCLOCK
+#define CLOCK clock_gettime(CLOCK_MONOTONIC, &s)
+#else
+#define CLOCK clock_gettime(CLOCK_REALTIME, &s)
+#endif
+
 unsigned int
 chanOne(
   long w
@@ -458,604 +657,69 @@ chanOne(
 ){
   chan_t *c;
   cpr_t *m;
-  cpr_t *p;
-  cpr_t **q;
-  void *v;
   unsigned int i;
   unsigned int j;
   unsigned int k;
-  unsigned int l;
-  unsigned int fl;
+  int r;
   struct timespec s;
 
   if (!t || !a)
     return (0);
   m = 0;
-  fl = 0;
   j = 0;
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-    if (!(c = (a + i)->c))
-      break;
+  EACH(i) { /* most often one can go: then the others need not be locked */
     if (!j)
       j = i + 1;
     pthread_mutex_lock(&c->m);
-    if (c->l & chanSu) {
-sht1:
-      pthread_mutex_unlock(&c->m);
-      (a + i)->s = chanOsSht;
-      return (i + 1);
-    }
+    if ((r = can(c, a + i, 0)))
+      goto go;
     pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpGet:
-    if (!(c = (a + i)->c))
-      break;
-    if (!j)
-      j = i + 1;
-    pthread_mutex_lock(&c->m);
-    if (!(a + i)->v) {
-      if (c->l & chanSu)
-        goto sht1;
-      else if (!(c->l & chanPe))
-        goto get2;
-    } else {
-      if (c->t & chanSsCanGet && (c->l & chanGe || !(c->l & chanPe))) {
-get1:
-        if (c->i)
-          c->t = c->i(c->v, chanSoGet, c->l & (chanGe | chanPe), (a + i)->v);
-        else {
-          *((a + i)->v) = c->v;
-          c->t = chanSsCanPut;
-        }
-        k = 0;
-        WAKE(chanPe, p, c->t & chanSsCanPut, k=1;break;);
-        if (!k && !(c->l & chanGe))
-          WAKE(chanUe, u, 1, break;);
-get2:
-        if (!c->t)
-          shut(c);
-        pthread_mutex_unlock(&c->m);
-        (a + i)->s = chanOsGet;
-        return (i + 1);
-      } else if (!(c->t & chanSsCanGet) && c->l & chanSu)
-        goto sht1;
-    }
-    pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
-    if (!j)
-      j = i + 1;
-    pthread_mutex_lock(&c->m);
-    if (c->l & chanSu)
-      goto sht1;
-    if (!(a + i)->v) {
-      if (!(c->l & chanGe))
-        goto put2;
-    } else {
-      if (c->t & chanSsCanPut && (c->l & chanPe || !(c->l & chanGe))) {
-put1:
-        if (c->i)
-          c->t = c->i(c->v, chanSoPut, c->l & (chanGe | chanPe), (a + i)->v);
-        else {
-          c->v = *((a + i)->v);
-          c->t = chanSsCanGet;
-        }
-        k = 0;
-        WAKE(chanGe, g, c->t & chanSsCanGet, k=1;break;);
-        if (!k && !(c->l & chanPe))
-          WAKE(chanEe, e, 1, break;);
-put2:
-        if (!c->t)
-          shut(c);
-        pthread_mutex_unlock(&c->m);
-        (a + i)->s = chanOsPut;
-        return (i + 1);
-      }
-    }
-    pthread_mutex_unlock(&c->m);
-    break;
   }
-  if (!j || w < 0) {
-    if (j)
-      (a + (j - 1))->s = chanOsTmo;
-    return (j);
-  }
-lock1:
-  j = 0;
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-    if (!(c = (a + i)->c))
-      break;
-    if (!j) {
-      pthread_mutex_lock(&c->m);
-      j = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (c->l & chanSu)
-      goto fnd1;
-    break;
-
-  case chanOpGet:
-    if (!(c = (a + i)->c))
-      break;
-    if (!j) {
-      pthread_mutex_lock(&c->m);
-      j = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (!(a + i)->v) {
-      if (c->l & chanSu)
-        goto fnd1;
-      else if (!(c->l & chanPe))
-        goto fnd1;
-    } else {
-      if (c->t & chanSsCanGet && (c->l & chanGe || !(c->l & chanPe)))
-        goto fnd1;
-      else if (!(c->t & chanSsCanGet) && c->l & chanSu)
-        goto fnd1;
-    }
-    break;
-
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
-    if (!j) {
-      pthread_mutex_lock(&c->m);
-      j = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (c->l & chanSu)
-      goto fnd1;
-    if (!(a + i)->v) {
-      if (!(c->l & chanGe))
-        goto fnd1;
-    } else {
-      if (c->t & chanSsCanPut && (c->l & chanPe || !(c->l & chanGe)))
-        goto fnd1;
-    }
-    break;
-  }
-  if (i < t) {
-unlock1:
-    j = i;
-    while (i) switch ((a + --i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-    case chanOpGet:
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    /* wait for the one that refused: a yield need not let its holder run */
-    c = (a + j)->c;
-    pthread_mutex_lock(&c->m);
-    pthread_mutex_unlock(&c->m);
-    goto lock1;
-fnd1:
-    j = i;
-    while (j) switch ((a + --j)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-    case chanOpGet:
-    case chanOpPut:
-      if (!(c = (a + j)->c))
-        break;
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    c = (a + i)->c;
-    switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (c->l & chanSu)
-        goto sht1;
-      break;
-
-    case chanOpGet:
-      if (!(a + i)->v) {
-        if (c->l & chanSu)
-          goto sht1;
-        else if (!(c->l & chanPe))
-          goto get2;
-      } else {
-        if (c->t & chanSsCanGet && (c->l & chanGe || !(c->l & chanPe)))
-          goto get1;
-        else if (!(c->t & chanSsCanGet) && c->l & chanSu)
-          goto sht1;
-      }
-      break;
-
-    case chanOpPut:
-      if (c->l & chanSu)
-        goto sht1;
-      if (!(a + i)->v) {
-        if (!(c->l & chanGe))
-          goto put2;
-      } else {
-        if (c->t & chanSsCanPut && (c->l & chanPe || !(c->l & chanGe)))
-          goto put1;
-      }
-      break;
-    }
-    pthread_mutex_unlock(&c->m);
+  if (!j)
     return (0);
-  }
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-  case chanOpSht:
-    break;
-
-  case chanOpGet:
-    if ((c = (a + i)->c) && (a + i)->v && c->l & chanGe)
-      WAKE(chanUe, u, 1, break;);
-    break;
-
-  case chanOpPut:
-    if ((c = (a + i)->c) && (a + i)->v && c->l & chanPe)
-      WAKE(chanEe, e, 1, break;);
-    break;
-  }
-  if (!(m = gCpr()))
-    goto exit;
-  pthread_mutex_lock(&m->m);
-  if (t > m->ss) {
-    if (!(v = ChanA(m->s, t * sizeof (*m->s))))
-      goto exit;
-    m->s = v;
-    m->ss = t;
-  }
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-    if (!(c = (a + i)->c))
-      break;
-    FIND_ELSE(chanHe, h, fndSht1);
-    INSERT_AT_TAIL(chanHe, h);
-fndSht1:
-    pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpGet:
-    if (!(c = (a + i)->c))
-      break;
-    if (!(a + i)->v) {
-      FIND_ELSE(chanEe, e, fndGet1);
-      INSERT_AT_TAIL(chanEe, e);
-    } else {
-      FIND_ELSE(chanGe, g, fndGet1);
-      INSERT_AT_TAIL(chanGe, g);
-    }
-fndGet1:
-    pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
-    if (!(a + i)->v) {
-      FIND_ELSE(chanUe, u, fndPut1);
-      INSERT_AT_TAIL(chanUe, u);
-    } else {
-      FIND_ELSE(chanPe, p, fndPut1);
-      INSERT_AT_TAIL(chanPe, p);
-    }
-fndPut1:
-    pthread_mutex_unlock(&c->m);
-    break;
-  }
-  fl = t;
-  if (w > 0) {
-    static long nsps = 1000000000L;
-
-    if (
-#ifdef HAVE_CONDATTR_SETCLOCK
-        clock_gettime(CLOCK_MONOTONIC, &s)
-#else
-        clock_gettime(CLOCK_REALTIME, &s)
-#endif
-    )
-      goto exit;
-    if (w > nsps) {
-      s.tv_sec += w / nsps;
-      s.tv_nsec += w % nsps;
-    } else
-      s.tv_nsec += w;
-    if (s.tv_nsec >= nsps) {
-      ++s.tv_sec;
-      s.tv_nsec -= nsps;
-    }
-  }
   for (;;) {
-    m->wa = a;
-    m->wt = t;
-    m->w = 1;
-    m->st = 0;
-    if (w > 0) {
-      if (pthread_cond_timedwait(&m->r, &m->m, &s) && !m->st) {
-        m->w = 0;
-        pthread_mutex_unlock(&m->m);
-        for (i = 0; i < t && ((a + i)->o == chanOpNop || !(a + i)->c); ++i);
-        if (i < t) {
-          (a + i)->s = chanOsTmo;
-          return (i + 1);
-        } else
-          return (0);
-      }
-    } else
-      pthread_cond_wait(&m->r, &m->m);
-    m->w = 0;
-    pthread_mutex_unlock(&m->m);
-lock2:
-    j = 0;
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
+    LOCK;
+    r = 0;
+    EACH(i)
+      if ((r = can(c, a + i, m ? m->p + i : 0)))
         break;
-      if (!j) {
-        pthread_mutex_lock(&c->m);
-        j = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (c->l & chanSu)
-        goto fnd2;
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (!j) {
-        pthread_mutex_lock(&c->m);
-        j = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (!(a + i)->v) {
-        if (c->l & chanSu)
-          goto fnd2;
-        else if (!(c->l & chanPe))
-          goto fnd2;
-      } else {
-        if (c->t & chanSsCanGet)
-          goto fnd2;
-        else if (c->l & chanSu)
-          goto fnd2;
-      }
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (!j) {
-        pthread_mutex_lock(&c->m);
-        j = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (c->l & chanSu)
-        goto fnd2;
-      if (!(a + i)->v) {
-        if (!(c->l & chanGe))
-          goto fnd2;
-      } else {
-        if (c->t & chanSsCanPut)
-          goto fnd2;
-      }
-      break;
-    }
-    if (i < t) {
-unlock2:
-      j = i;
-      while (i) switch ((a + --i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-      case chanOpGet:
-      case chanOpPut:
-        if (!(c = (a + i)->c))
-          break;
+    if (r) {
+      /* leave every line, and let the others go, before the Store is called: it is not to wait for its own */
+      if (m) EACH(k)
+        part(m->p + k);
+      ONCE(k) if (c != (a + i)->c) {
+        if (m)
+          tell(c);
         pthread_mutex_unlock(&c->m);
-        break;
       }
-      /* wait for the one that refused: a yield need not let its holder run */
-      c = (a + j)->c;
-      pthread_mutex_lock(&c->m);
-      pthread_mutex_unlock(&c->m);
-      goto lock2;
-fnd2:
-      j = i;
-      for (i = 0; i < t; ++i) if (i == j) continue; else switch ((a + i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-        if (!(c = (a + i)->c))
-          break;
-        if (i < j)
-          pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpGet:
-        if (!(c = (a + i)->c))
-          break;
-        for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-        if (k < m->st) {
-          if (i > j)
-            pthread_mutex_lock(&c->m);
-          if (!(a + i)->v)
-            WAKE(chanEe, e, 1, break;);
-          else
-            WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-          pthread_mutex_unlock(&c->m);
-        } else if (i < j)
-          pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpPut:
-        if (!(c = (a + i)->c))
-          break;
-        for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-        if (k < m->st) {
-          if (i > j)
-            pthread_mutex_lock(&c->m);
-          if (!(a + i)->v)
-            WAKE(chanUe, u, 1, break;);
-          else
-            WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-          pthread_mutex_unlock(&c->m);
-        } else if (i < j)
-          pthread_mutex_unlock(&c->m);
-        break;
-      }
-      i = j;
       c = (a + i)->c;
-      switch ((a + i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-        if (c->l & chanSu)
-          goto sht1;
-        break;
-
-      case chanOpGet:
-        if (!(a + i)->v) {
-          if (c->l & chanSu)
-            goto sht1;
-          else if (!(c->l & chanPe))
-            goto get2;
-        } else {
-          if (c->t & chanSsCanGet)
-            goto get1;
-          else if (c->l & chanSu)
-            goto sht1;
-        }
-        break;
-
-      case chanOpPut:
-        if (c->l & chanSu)
-          goto sht1;
-        if (!(a + i)->v) {
-          if (!(c->l & chanGe))
-            goto put2;
-        } else {
-          if (c->t & chanSsCanPut)
-            goto put1;
-        }
-        break;
-      }
-      pthread_mutex_unlock(&c->m);
-      return (0);
-    }
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-    case chanOpSht:
-      break;
-
-    case chanOpGet:
-      if ((c = (a + i)->c) && (a + i)->v && c->l & chanGe)
-        WAKE(chanUe, u, 1, break;);
-      break;
-
-    case chanOpPut:
-      if ((c = (a + i)->c) && (a + i)->v && c->l & chanPe)
-        WAKE(chanEe, e, 1, break;);
       break;
     }
-    pthread_mutex_lock(&m->m);
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
-        break;
-      FIND_ELSE(chanHe, h, fndSht2);
-      INSERT_AT_HEAD(chanHe, h);
-fndSht2:
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v) {
-        FIND_ELSE(chanEe, e, fndGet2);
-        INSERT_AT_HEAD(chanEe, e);
-      } else {
-        FIND_ELSE(chanGe, g, fndGet2);
-        INSERT_AT_HEAD(chanGe, g);
-      }
-fndGet2:
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v) {
-        FIND_ELSE(chanUe, u, fndPut2);
-        INSERT_AT_HEAD(chanUe, u);
-      } else {
-        FIND_ELSE(chanPe, p, fndPut2);
-        INSERT_AT_HEAD(chanPe, p);
-      }
-fndPut2:
-      pthread_mutex_unlock(&c->m);
-      break;
+    if (w < 0) {
+      ONCE(i)
+        pthread_mutex_unlock(&c->m);
+      goto expire;
+    }
+    WAIT(0);
+    if (rest(m, w > 0 ? &s : 0)) {
+      quit(m);
+expire:
+      (a + (j - 1))->s = chanOsTmo;
+      return (j);
     }
   }
-exit:
-  if (m)
-    pthread_mutex_unlock(&m->m);
-  for (i = fl; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-  case chanOpGet:
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
+go:
+  if (r == 1) {
+    oper(c, (a + i)->o == chanOpGet ? chanSoGet : chanSoPut, (a + i)->v);
+    (a + i)->s = (a + i)->o == chanOpGet ? chanOsGet : chanOsPut;
+  } else
+    (a + i)->s = c->l ? chanOsSht : (a + i)->o == chanOpGet ? chanOsGet : chanOsPut;
+  tell(c);
+  pthread_mutex_unlock(&c->m);
+  return (i + 1);
+error:
+  ONCE(i)
     pthread_mutex_unlock(&c->m);
-    break;
-  }
   return (0);
 }
 
@@ -1067,689 +731,63 @@ chanAll(
 ){
   chan_t *c;
   cpr_t *m;
-  cpr_t *p;
-  cpr_t **q;
-  void *v;
   unsigned int i;
   unsigned int j;
   unsigned int k;
-  unsigned int l;
-  unsigned int fl;
+  int r;
   struct timespec s;
 
   if (!t || !a)
     return (chanAlErr);
-  m = 0;
-  fl = 0;
-lock1:
   j = 0;
-  k = 0;
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-    if (!(c = (a + i)->c))
-      break;
-    if (!k) {
-      pthread_mutex_lock(&c->m);
-      k = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (c->l & chanSu)
-      j |= 2;
-    break;
-
-  case chanOpGet:
-    if (!(c = (a + i)->c))
-      break;
-    if (!k) {
-      pthread_mutex_lock(&c->m);
-      k = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (!(a + i)->v) {
-      if (c->l & chanSu)
-        j |= 2;
-      else if (!(c->l & chanPe))
-        j |= 2;
-      else
-        j |= 1;
-    } else {
-      if (!(c->t & chanSsCanGet && (c->l & chanGe || !(c->l & chanPe))))
-        j |= 1;
-      else if (!(c->t & chanSsCanGet) && c->l & chanSu)
-        j |= 2;
-    }
-    break;
-
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
-    if (!k) {
-      pthread_mutex_lock(&c->m);
-      k = 1;
-    } else if (pthread_mutex_trylock(&c->m))
-      goto unlock1;
-    if (c->l & chanSu)
-      j |= 2;
-    else {
-      if (!(a + i)->v) {
-        if (!(c->l & chanGe))
-          j |= 2;
-        else
-          j |= 1;
-      } else {
-        if (!(c->t & chanSsCanPut && (c->l & chanPe || !(c->l & chanGe))))
-          j |= 1;
-      }
-    }
-    break;
-  }
-  if (i < t) {
-unlock1:
-    j = i;
-    while (i) switch ((a + --i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-    case chanOpGet:
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    /* wait for the one that refused: a yield need not let its holder run */
-    c = (a + j)->c;
-    pthread_mutex_lock(&c->m);
-    pthread_mutex_unlock(&c->m);
-    goto lock1;
-  }
-  if (!k)
+  EACH(i)
+    j = 1;
+  if (!j)
     return (chanAlErr);
-  if (j & 2) {
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
-        break;
-      if (c->l & chanSu)
-        (a + i)->s = chanOsSht;
-      else
-        (a + i)->s = chanOsNop;
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (c->l & chanSu)
-        (a + i)->s = chanOsSht;
-      else if (!(a + i)->v) {
-        if (!(c->l & chanPe))
-          (a + i)->s = chanOsGet;
-        else
-          (a + i)->s = chanOsNop;
-      } else
-        (a + i)->s = chanOsNop;
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (c->l & chanSu)
-        (a + i)->s = chanOsSht;
-      else if (!(a + i)->v) {
-        if (!(c->l & chanGe))
-          (a + i)->s = chanOsPut;
-        else
-          (a + i)->s = chanOsNop;
-      } else
-        (a + i)->s = chanOsNop;
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    return (chanAlEvt);
-  }
-  if (!j) {
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
-        break;
-      (a + i)->s = chanOsNop;
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v)
-        goto get1;
-      else if (c->t & chanSsCanGet && (c->l & chanGe || !(c->l & chanPe))) {
-        if (c->i)
-          c->t = c->i(c->v, chanSoGet, c->l & (chanGe | chanPe), (a + i)->v);
-        else {
-          *((a + i)->v) = c->v;
-          c->t = chanSsCanPut;
-        }
-        k = 0;
-        WAKE(chanPe, p, c->t & chanSsCanPut, k=1;break;);
-        if (!k && !(c->l & chanGe)) {
-          if (c->t & chanSsCanGet)
-            WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-          else
-            WAKE(chanUe, u, 1, break;);
-        }
-        (a + i)->s = chanOsGet;
-      } else
-get1:
-        (a + i)->s = chanOsNop;
-      if (!c->t)
-        shut(c);
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v)
-        goto put1;
-      else if (c->t & chanSsCanPut && (c->l & chanPe || !(c->l & chanGe))) {
-        if (c->i)
-          c->t = c->i(c->v, chanSoPut, c->l & (chanGe | chanPe), (a + i)->v);
-        else {
-          c->v = *((a + i)->v);
-          c->t = chanSsCanGet;
-        }
-        k = 0;
-        WAKE(chanGe, g, c->t & chanSsCanGet, k=1;break;);
-        if (!k && !(c->l & chanPe)) {
-          if (c->t & chanSsCanPut)
-            WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-          else
-            WAKE(chanEe, e, 1, break;);
-        }
-        (a + i)->s = chanOsPut;
-      } else
-put1:
-        (a + i)->s = chanOsNop;
-      if (!c->t)
-        shut(c);
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    return (chanAlOp);
-  }
-  if (w < 0) {
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-    case chanOpGet:
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
-    return (chanAlTmo);
-  }
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-  case chanOpSht:
-    break;
-
-  case chanOpGet:
-    if ((c = (a + i)->c) && (a + i)->v && c->l & chanGe)
-      WAKE(chanUe, u, 1, break;);
-    break;
-
-  case chanOpPut:
-    if ((c = (a + i)->c) && (a + i)->v && c->l & chanPe)
-      WAKE(chanEe, e, 1, break;);
-    break;
-  }
-  if (!(m = gCpr()))
-    goto exit;
-  pthread_mutex_lock(&m->m);
-  if (t > m->ss) {
-    if (!(v = ChanA(m->s, t * sizeof (*m->s))))
-      goto exit;
-    m->s = v;
-    m->ss = t;
-  }
-  for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-    if (!(c = (a + i)->c))
-      break;
-    FIND_ELSE(chanHe, h, fndSht1);
-    INSERT_AT_TAIL(chanHe, h);
-fndSht1:
-    pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpGet:
-    if (!(c = (a + i)->c))
-      break;
-    if (!(a + i)->v) {
-      FIND_ELSE(chanEe, e, fndGet1);
-      INSERT_AT_TAIL(chanEe, e);
-    } else {
-      FIND_ELSE(chanGe, g, fndGet1);
-      INSERT_AT_TAIL(chanGe, g);
-    }
-fndGet1:
-    pthread_mutex_unlock(&c->m);
-    break;
-
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
-    if (!(a + i)->v) {
-      FIND_ELSE(chanUe, u, fndPut1);
-      INSERT_AT_TAIL(chanUe, u);
-    } else {
-      FIND_ELSE(chanPe, p, fndPut1);
-      INSERT_AT_TAIL(chanPe, p);
-    }
-fndPut1:
-    pthread_mutex_unlock(&c->m);
-    break;
-  }
-  fl = t;
-  if (w > 0) {
-    static long nsps = 1000000000L;
-
-    if (
-#ifdef HAVE_CONDATTR_SETCLOCK
-        clock_gettime(CLOCK_MONOTONIC, &s)
-#else
-        clock_gettime(CLOCK_REALTIME, &s)
-#endif
-    )
-      goto exit;
-    if (w > nsps) {
-      s.tv_sec += w / nsps;
-      s.tv_nsec += w % nsps;
-    } else
-      s.tv_nsec += w;
-    if (s.tv_nsec >= nsps) {
-      ++s.tv_sec;
-      s.tv_nsec -= nsps;
-    }
-  }
+  m = 0;
   for (;;) {
-    m->wa = a;
-    m->wt = t;
-    m->w = 1;
-    m->st = 0;
-    if (w > 0) {
-      if (pthread_cond_timedwait(&m->r, &m->m, &s) && !m->st) {
-        m->w = 0;
-        pthread_mutex_unlock(&m->m);
-        /* those behind waited for this to go on; its own places are now as any other's */
-        m = 0;
-        for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-        case chanOpNop:
-        case chanOpSht:
-          break;
-
-        case chanOpGet:
-          if (!(c = (a + i)->c))
-            break;
-          pthread_mutex_lock(&c->m);
-          if (!(a + i)->v)
-            WAKE(chanEe, e, 1, break;);
-          else
-            WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-          pthread_mutex_unlock(&c->m);
-          break;
-
-        case chanOpPut:
-          if (!(c = (a + i)->c))
-            break;
-          pthread_mutex_lock(&c->m);
-          if (!(a + i)->v)
-            WAKE(chanUe, u, 1, break;);
-          else
-            WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-          pthread_mutex_unlock(&c->m);
-          break;
-        }
-        return (chanAlTmo);
-      }
-    } else
-      pthread_cond_wait(&m->r, &m->m);
-    m->w = 0;
-    pthread_mutex_unlock(&m->m);
-lock2:
+    LOCK;
     j = 0;
-    k = 0;
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
-        break;
-      if (!k) {
-        pthread_mutex_lock(&c->m);
-        k = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (c->l & chanSu)
+    EACH(i) {
+      r = can(c, a + i, m ? m->p + i : 0);
+      if (r == 2)
         j |= 2;
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (!k) {
-        pthread_mutex_lock(&c->m);
-        k = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (!(a + i)->v) {
-        if (c->l & chanSu)
-          j |= 2;
-        else if (!(c->l & chanPe))
-          j |= 2;
-        else
-          j |= 1;
-      } else {
-        if (!(c->t & chanSsCanGet))
-          j |= 1;
-        else if (c->l & chanSu)
-          j |= 2;
-      }
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (!k) {
-        pthread_mutex_lock(&c->m);
-        k = 1;
-      } else if (pthread_mutex_trylock(&c->m))
-        goto unlock2;
-      if (c->l & chanSu)
-        j |= 2;
-      else {
-        if (!(a + i)->v) {
-          if (!(c->l & chanGe))
-            j |= 2;
-          else
-            j |= 1;
-        } else {
-          if (!(c->t & chanSsCanPut))
-            j |= 1;
-        }
-      }
-      break;
+      else if (!r && (a + i)->o != chanOpSht)
+        j |= 1;
     }
-    if (i < t) {
-unlock2:
-      j = i;
-      while (i) switch ((a + --i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-      case chanOpGet:
-      case chanOpPut:
-        if (!(c = (a + i)->c))
-          break;
+    if (j != 1)
+      break;
+    if (w < 0) {
+      ONCE(i)
         pthread_mutex_unlock(&c->m);
-        break;
-      }
-      /* wait for the one that refused: a yield need not let its holder run */
-      c = (a + j)->c;
-      pthread_mutex_lock(&c->m);
-      pthread_mutex_unlock(&c->m);
-      goto lock2;
+      return (chanAlTmo);
     }
-    if (j & 2) {
-      for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-        if (!(c = (a + i)->c))
-          break;
-        if (c->l & chanSu)
-          (a + i)->s = chanOsSht;
-        else
-          (a + i)->s = chanOsNop;
-        pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpGet:
-        if (!(c = (a + i)->c))
-          break;
-        for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-        if (k < m->st) {
-          if (!(a + i)->v)
-            WAKE(chanEe, e, 1, break;);
-          else
-            WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-        }
-        if (c->l & chanSu)
-          (a + i)->s = chanOsSht;
-        else if (!(a + i)->v) {
-          if (!(c->l & chanPe))
-            (a + i)->s = chanOsGet;
-          else
-            (a + i)->s = chanOsNop;
-        } else
-          (a + i)->s = chanOsNop;
-        pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpPut:
-        if (!(c = (a + i)->c))
-          break;
-        for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-        if (k < m->st) {
-          if (!(a + i)->v)
-            WAKE(chanUe, u, 1, break;);
-          else
-            WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-        }
-        if (c->l & chanSu)
-          (a + i)->s = chanOsSht;
-        else if (!(a + i)->v) {
-          if (!(c->l & chanGe))
-            (a + i)->s = chanOsPut;
-          else
-            (a + i)->s = chanOsNop;
-        } else
-          (a + i)->s = chanOsNop;
-        pthread_mutex_unlock(&c->m);
-        break;
-      }
-      return (chanAlEvt);
+    WAIT(1);
+    if (rest(m, w > 0 ? &s : 0)) {
+      quit(m);
+      return (chanAlTmo);
     }
+  }
+  EACH(i) { /* what each is told, before any changes */
+    (a + i)->s = chanOsNop;
     if (!j) {
-      for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-      case chanOpNop:
-        break;
-
-      case chanOpSht:
-        if (!(c = (a + i)->c))
-          break;
-        (a + i)->s = chanOsNop;
-        pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpGet:
-        if (!(c = (a + i)->c))
-          break;
-        if (c->t & chanSsCanGet && (a + i)->v) {
-          if (c->i)
-            c->t = c->i(c->v, chanSoGet, c->l & (chanGe | chanPe), (a + i)->v);
-          else {
-            *((a + i)->v) = c->v;
-            c->t = chanSsCanPut;
-          }
-          k = 0;
-          WAKE(chanPe, p, c->t & chanSsCanPut, k=1;break;);
-          if (!k && !(c->l & chanGe)) {
-            if (c->t & chanSsCanGet)
-              WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-            else
-              WAKE(chanUe, u, 1, break;);
-          }
-          (a + i)->s = chanOsGet;
-        } else {
-          for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-          if (k < m->st) {
-            if (!(a + i)->v)
-              WAKE(chanEe, e, 1, break;);
-            else
-              WAKE(chanGe, g, c->t & chanSsCanGet, break;);
-          }
-          (a + i)->s = chanOsNop;
-        }
-        if (!c->t)
-          shut(c);
-        pthread_mutex_unlock(&c->m);
-        break;
-
-      case chanOpPut:
-        if (!(c = (a + i)->c))
-          break;
-        if (c->t & chanSsCanPut && (a + i)->v) {
-          if (c->i)
-            c->t = c->i(c->v, chanSoPut, c->l & (chanGe | chanPe), (a + i)->v);
-          else {
-            c->v = *((a + i)->v);
-            c->t = chanSsCanGet;
-          }
-          k = 0;
-          WAKE(chanGe, g, c->t & chanSsCanGet, k=1;break;);
-          if (!k && !(c->l & chanPe)) {
-            if (c->t & chanSsCanPut)
-              WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-            else
-              WAKE(chanEe, e, 1, break;);
-          }
-          (a + i)->s = chanOsPut;
-        } else {
-          for (k = 0; k < m->st && *(m->s + k) != c; ++k);
-          if (k < m->st) {
-            if (!(a + i)->v)
-              WAKE(chanUe, u, 1, break;);
-            else
-              WAKE(chanPe, p, c->t & chanSsCanPut, break;);
-          }
-          (a + i)->s = chanOsNop;
-        }
-        if (!c->t)
-          shut(c);
-        pthread_mutex_unlock(&c->m);
-        break;
-      }
-      return (chanAlOp);
-    }
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-    case chanOpSht:
-      break;
-
-    case chanOpGet:
-      if ((c = (a + i)->c) && (a + i)->v && c->l & chanGe)
-        WAKE(chanUe, u, 1, break;);
-      break;
-
-    case chanOpPut:
-      if ((c = (a + i)->c) && (a + i)->v && c->l & chanPe)
-        WAKE(chanEe, e, 1, break;);
-      break;
-    }
-    pthread_mutex_lock(&m->m);
-    for (i = 0; i < t; ++i) switch ((a + i)->o) {
-
-    case chanOpNop:
-      break;
-
-    case chanOpSht:
-      if (!(c = (a + i)->c))
-        break;
-      FIND_ELSE(chanHe, h, fndSht2);
-      INSERT_AT_HEAD(chanHe, h);
-fndSht2:
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpGet:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v) {
-        FIND_ELSE(chanEe, e, fndGet2);
-        INSERT_AT_HEAD(chanEe, e);
-      } else {
-        FIND_ELSE(chanGe, g, fndGet2);
-        INSERT_AT_HEAD(chanGe, g);
-      }
-fndGet2:
-      pthread_mutex_unlock(&c->m);
-      break;
-
-    case chanOpPut:
-      if (!(c = (a + i)->c))
-        break;
-      if (!(a + i)->v) {
-        FIND_ELSE(chanUe, u, fndPut2);
-        INSERT_AT_HEAD(chanUe, u);
-      } else {
-        FIND_ELSE(chanPe, p, fndPut2);
-        INSERT_AT_HEAD(chanPe, p);
-      }
-fndPut2:
-      pthread_mutex_unlock(&c->m);
-      break;
-    }
+      if ((a + i)->o != chanOpSht)
+        (a + i)->s = (a + i)->o == chanOpGet ? chanOsGet : chanOsPut;
+    } else if (can(c, a + i, m ? m->p + i : 0) == 2)
+      (a + i)->s = c->l ? chanOsSht : (a + i)->o == chanOpGet ? chanOsGet : chanOsPut;
   }
-exit:
-  if (m)
-    pthread_mutex_unlock(&m->m);
-  for (i = fl; i < t; ++i) switch ((a + i)->o) {
-
-  case chanOpNop:
-    break;
-
-  case chanOpSht:
-  case chanOpGet:
-  case chanOpPut:
-    if (!(c = (a + i)->c))
-      break;
+  if (m) EACH(i)
+    part(m->p + i);
+  if (!j) EACH(i)
+    if ((a + i)->o != chanOpSht)
+      oper(c, (a + i)->o == chanOpGet ? chanSoGet : chanSoPut, (a + i)->v);
+  ONCE(i) {
+    tell(c);
     pthread_mutex_unlock(&c->m);
-    break;
   }
+  return (j ? chanAlEvt : chanAlOp);
+error:
+  ONCE(i)
+    pthread_mutex_unlock(&c->m);
   return (chanAlErr);
 }

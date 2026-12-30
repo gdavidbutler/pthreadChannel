@@ -26,7 +26,7 @@ chanStrFIFOa(
   void *(*realloc)(void *, unsigned long)
  ,void (*free)(void *)
  ,void (*dequeue)(void *)
- ,int (*wake)(void *, chanSs_t)
+ ,void (*wake)(void *)
  ,void *wakeClosure
  ,chanSd_t *deallocation
  ,chanSi_t *implementation

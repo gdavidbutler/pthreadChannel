@@ -3,20 +3,29 @@
  * stand-in (acfake), each "process" its own Channel, seat and threads.
  *
  * usage: test_chanStrBlbAcFLSO mode max knobs seconds seat... [@ms:event:seat...]
- *  mode   g global, h hybrid
+ *  mode   g global, h hybrid; gs, hs: and what a seat sees of its Channel is
+ *         now and then old when it acts on it
  *  max    every ring's
  *  knobs  acfake.h's, t= and m= always; 3t + 1 seats at least
- *  seat   putters,items,putUs,getters,getUs[,t][,sMS][,z][,qN][,o] : items each putter
+ *  seat   putters,items,putUs,getters,getUs[,t][,sMS][,z][,qN][,o][,b][,d]
+ *         : items each putter
  *         puts, the mean microseconds between, t: a Get gives up after a while
  *         and is made again, s: its Puts start then, z: it lies, its every
  *         message made up (give it no threads), q: each getter ends after N,
  *         its process going on, o: its threads wait in chanOne, for another
- *         Channel too, which now and then takes them away
+ *         Channel too, which now and then takes them away, b: one more of its
+ *         threads waits in chanAll, for a Get and for another Channel that never
+ *         can, d: each Put waits first for a Get there to wait
  *  event  cut, heal, out, in, kill (its loop ends, its threads go on), shut
  *         (its Channel), long (a Put there past the longest item, which shuts it)
  * usage: test_chanStrBlbAcFLSO hand
  *  one process of four, t of one, and no chain: it is handed positions, each
- *  a state at the end that the arms reach only by chance
+ *  a state that the arms reach only by chance, or not at all
+ * usage: test_chanStrBlbAcFLSO lies seed count
+ *  the same process, count times over, and the other three say anything at all:
+ *  after every position its lists and its counts of them must agree.  Nothing
+ *  is asked of the items, as three liars are more than t.  It says most built
+ *  with -fsanitize=address
  *
  * Checked, whatever the arm:
  *  - every item gotten once, its octets as they were put
@@ -29,8 +38,9 @@
  *  - where more than t are shut the chain ends at every seat left, its Gets
  *    refused only then, and every Put that was taken gotten.  Where no more
  *    than t are, it does not
- *  - the end comes: every item put is gotten, but those a killed seat had:
- *    none, where it was killed before the first Put.  A liar left alive may
+ *  - the end comes: every item put is gotten, but its own of a killed seat,
+ *    and of the others' no more than it could have had: none, where it was
+ *    killed before the first Put.  A liar left alive may
  *    take items and say nothing, so then the arm runs its time out
  */
 #include <stdio.h>
@@ -44,7 +54,26 @@
 #include "rmd128.h"
 #include "sha256.h"
 #include "acfake.h"
+#include <pthread.h>
+#include "chan.h"
+
+/* what the seat sees of its Channel may be past by the time it acts on it: make it so */
+static int Slow;
+
+static chanOs_t
+look(long w, chan_t *c, void **v, chanOp_t o)
+{
+  chanOs_t s;
+
+  s = chanOp(w, c, v, o);
+  if (Slow && w < 0 && !arc4random_uniform(4))
+    usleep(arc4random_uniform(4) ? 100 : 3000);
+  return (s);
+}
+
+#define chanOp look
 #include "../Str/chanStrBlbAcFLSO.c"
+#undef chanOp
 
 #define MAXN 13
 #define MAXP 16
@@ -78,14 +107,16 @@ struct seat {
   int fd[2];
   int i;
   int np, items, pus, ng, gus, to, st, z, q;
-  volatile int kill;
-  volatile int dead;                        /* its loop ended: 1 before the first Put, 2 after */
+  int kill;
+  int dead;                                 /* its loop ended: 1 before the first Put, 2 after */
   int over;                                 /* the chain is done: 1 the Store says, 2 acWork too */
   int out;                                  /* outside the position that ended it */
   unsigned long end;                        /* the last place given by then, and one */
   int lz;                                   /* it lies, or did */
   int shut;
   int o;
+  int b;
+  int d;
   chan_t *y;                                /* the other Channel */
   int gone;                                 /* getters refused */
 };
@@ -93,7 +124,7 @@ struct seat {
 static struct seat S[MAXN];
 static int N;
 static int Glob;
-static volatile int Stop;
+static int Stop;
 static chanSi_t Ri;
 static pthread_mutex_t M = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long *Place[MAXN][MAXP];    /* by item: its place, global */
@@ -165,7 +196,7 @@ si(void *v, chanSo_t o, chanSw_t w, void **p)
 
 static chanSs_t
 sa(void *(*a)(void *, unsigned long), void (*f)(void *), void (*u)(void *)
- ,int (*w)(void *, chanSs_t), void *x, chanSd_t *d, chanSi_t *i, void **v, va_list l)
+ ,void (*w)(void *), void *x, chanSd_t *d, chanSi_t *i, void **v, va_list l)
 {
   chanSs_t s;
 
@@ -326,20 +357,27 @@ loop(void *v)
   char b[64];
   long w;
   unsigned int r;
+  int z;
 
   /* the stand-in polls: were the Store called after its every acWork, a kick
    * not made would never show */
   s->news = 1;
-  while (!Stop && !s->kill) {
+  for (;;) {
+    pthread_mutex_lock(&M);
+    r = Stop || s->kill;
+    z = s->z;
+    pthread_mutex_unlock(&M);
+    if (r)
+      break;
     w = acWork(s->a, clk());
     r = 0;
-    if (s->z)
+    if (z)
       s->news = 1;
     if (s->news && (s->news = 0, (r = chanStrBlbAcFLSOdo(s->x)) & chanStrBlbAcFLSOstop)) {
       fprintf(stderr, "seat %d stopped\n", s->i);
       exit(1);
     }
-    if (s->z && !arc4random_uniform(8))
+    if (z && !arc4random_uniform(8))
       acAvailable(s->a);
     if (r & chanStrBlbAcFLSOend || w == -1) {
       pthread_mutex_lock(&M);
@@ -349,7 +387,9 @@ loop(void *v)
         break;
     }
     if (r & chanStrBlbAcFLSOwork) {
+      pthread_mutex_lock(&M);
       ++s->works;
+      pthread_mutex_unlock(&M);
       continue;
     }
     if (w < 0 || w > 20000)
@@ -365,12 +405,15 @@ loop(void *v)
   pthread_mutex_lock(&M);
   s->dead = Put ? 2 : 1;
   pthread_mutex_unlock(&M);
-  while (!Stop)
-    usleep(10000);
+  for (z = 0; !z; usleep(10000)) {
+    pthread_mutex_lock(&M);
+    z = Stop;
+    pthread_mutex_unlock(&M);
+  }
   chanShut(s->c);
   pthread_mutex_lock(&s->x->m);
   s->x->sh = 1;
-  pthread_cond_signal(&s->x->v);
+  pthread_cond_broadcast(&s->x->v);
   pthread_mutex_unlock(&s->x->m);
   chanClose(s->c);
   return (0);
@@ -416,6 +459,28 @@ other(void *v)
   return (0);
 }
 
+/* first in line, and holds nobody up */
+static void *
+never(void *v)
+{
+  struct seat *s = v;
+  chanArr_t a[2];
+  void *b[2];
+
+  if (!(a[1].c = chanCreate(0, 0)))
+    exit(2);
+  a[0].c = s->c; a[0].v = &b[0]; a[0].o = chanOpGet;
+  a[1].v = &b[1]; a[1].o = chanOpGet;
+  if (chanAll(0, 2, a) != chanAlEvt || a[0].s != chanOsSht) {
+    pthread_mutex_lock(&M);
+    WRONG("a chanAll that never could");
+    pthread_mutex_unlock(&M);
+  }
+  chanClose(a[1].c);
+  chanClose(s->c);
+  return (0);
+}
+
 static void *
 putter(void *v)
 {
@@ -428,6 +493,8 @@ putter(void *v)
   usleep(a->s->st * 1000);
   for (k = 0; k < (unsigned int)a->s->items; ++k) {
     think(a->s->pus);
+    if (a->s->d)
+      chanOp(0, c, 0, chanOpPut);
     l = 16 + (arc4random_uniform(8) ? arc4random_uniform(40) : arc4random_uniform(1500));
     b = malloc(chanBlb_tSize(l));
     b->l = l;
@@ -590,8 +657,52 @@ parked(void *h)
   return (0);
 }
 
+/* a Channel that says, asked, that a Get is to come */
+static void
+tocome(void *v)
+{
+  ((struct ctx *)v)->nc = 0;
+}
+
+/* a Put that waits */
+static void *
+putone(void *h)
+{
+  chanBlb_t *b;
+
+  b = malloc(chanBlb_tSize(1));
+  b->l = 1;
+  b->b[0] = 'z';
+  if (chanOp(0, h, (void **)&b, chanOpPut) != chanOsPut)
+    free(b);
+  chanClose(h);
+  return (0);
+}
+
+/* and one that gives up before it can */
+static void *
+brief(void *h)
+{
+  void *b;
+
+  if (chanOp(20000000, h, &b, chanOpGet) == chanOsGet)
+    free(b);
+  chanClose(h);
+  return (0);
+}
+
+static unsigned long Rs;                    /* the lies, the same from the same seed */
+
+static unsigned int
+rr(unsigned int n)
+{
+  Rs = (Rs * 1103515245UL + 12345UL) & 0xffffffffUL;
+  return ((unsigned int)(Rs >> 16) % n);
+}
+
+/* count 0: the cases; else so many Stores among liars */
 static int
-hand(void)
+hand(unsigned long seed, int count)
 {
   struct acPar par;
   struct acCb cb;
@@ -601,13 +712,29 @@ hand(void)
   chanBlb_t *b;
   unsigned char g[SHA256_SZ], mb[4096];
   unsigned long q;
+  void (*w)(void *);
   pthread_t t;
-  int i, j, bad;
+  struct seat o;
+  struct itm *m, *n;
+  unsigned long np;                         /* positions */
+  unsigned int hd[4];                       /* held, by whose */
+  unsigned int k, l;
+  int i, j, bad, gl, mx, ne;
 
-  for (bad = 0, i = 0; i < 36; ++i) {
+  for (bad = ne = 0, np = 0, i = 0; i < (count ? count : 68); ++i) {
     memset(g, i, sizeof (g));
+    Rs = seed + i;
+    if (count) {
+      for (j = 0; j < 8; ++j)
+        rr(2);
+      gl = rr(2);
+      mx = rr(6);
+    } else {
+      gl = i == 3 || i == 7 || i == 8 || i == 11 || i == 12 || (i > 14 && i < 58 && i & 1);
+      mx = i == 52 || i == 56 ? 0 : 4;
+    }
     if (!acFakeNew(4, "t=1,m=4096", g, SHA256_SZ, RMD128_SZ)
-     || !(h = chanCreate(free, chanStrBlbAcFLSOa, i == 3 || i == 7 || i == 8 || i == 11 || i == 12 || (i > 14 && i & 1) ? chanStrBlbAcFLSOglobal : chanStrBlbAcFLSOhybrid, 4, 64u, kick, &S[0], &c)))
+     || !(h = chanCreate(free, chanStrBlbAcFLSOa, gl ? chanStrBlbAcFLSOglobal : chanStrBlbAcFLSOhybrid, (unsigned int)mx, 64u, kick, &S[0], &c)))
       return (2);
     memset(&cb, 0, sizeof (cb));
     chanStrBlbAcFLSOcb(c, &cb);
@@ -626,7 +753,96 @@ hand(void)
     for (j = 0; j < 4; ++j)
       U[j].k = 1;
 #define IS(X, W) if (!(X)) { ++bad; printf("FAILED hand %d: %s\n", i, W); }
-    switch (i) {
+    if (count) {
+      for (l = 0; l < 80; ++l) {
+        for (j = rr(4); j; --j) {
+          b = malloc(chanBlb_tSize(9));
+          b->l = 1 + rr(9);
+          memset(b->b, 'o', 9);
+          if (chanOp(-1, h, (void **)&b, chanOpPut) != chanOsPut)
+            free(b);
+        }
+        for (j = rr(4); j; --j)
+          if (chanOp(-1, h, (void **)&b, chanOpGet) == chanOsGet)
+            free(b);
+        chanStrBlbAcFLSOdo(c);
+        if (c->ed) {
+          ++ne;
+          break;
+        }
+        if (!rr(4))
+          usleep(100);                      /* its threads run */
+        for (j = 1; j < 4; ++j) {
+          unsigned int turn, took, want, a;
+
+          /* mostly what could be so, or it is refused at once */
+          pthread_mutex_lock(&c->m);
+          turn = rr(3) ? c->tn : c->e[j].dt;
+          took = c->g ? (j == (int)c->th ? c->tb : c->e[j].db) + rr(3) : c->e[j].gv - !rr(4);
+          pthread_mutex_unlock(&c->m);
+          if (!rr(5))
+            took = (unsigned int)Rs;
+          want = rr(5);
+          if (!rr(9))
+            want = (unsigned int)Rs;
+          if ((a = rr(10)) < 3) {
+            U[j].k = a == 2 ? 3 : (int)a;
+            continue;
+          }
+          say(j, rr(12) ? rr(256) & ~SHUTS : rr(256), 0, 0, 0, a < 8 ? rr(4) : 0);
+          for (k = 0; k < 4; ++k) {
+            U[j].b[1 + k] = turn >> (24 - 8 * k);
+            U[j].b[5 + k] = took >> (24 - 8 * k);
+            U[j].b[9 + k] = want >> (24 - 8 * k);
+          }
+          if (a == 8)                       /* no items, but octets */
+            for (k = rr(40); k; --k)
+              U[j].b[U[j].l++] = rr(6) ? rr(3) * !rr(3) : rr(256);
+          else if (a == 9)                  /* or not all of the header */
+            U[j].l = rr(HDR);
+        }
+        U[0].k = cb.propose(c, mb, sizeof (mb)) ? 4 : 1;
+        if (!rr(8))
+          U[0].k = 0;
+        fold(c, &cb);
+        ++np;
+        IS(!c->st, "stopped");
+        pthread_mutex_lock(&c->m);
+        if (!c->ed) {
+          memset(hd, 0, sizeof (hd));
+          for (k = 0, n = 0, m = c->q; m; n = m, m = m->n, ++k)
+            ++hd[m->f];
+          IS(k == c->qn && c->qt == (n ? &n->n : &c->q), "the common ring");
+          for (k = 0, m = c->bk; m; m = m->n, ++k) {
+            ++hd[m->f];
+            IS(!m->n || m->q < m->n->q, "what is to go back, out of order");
+          }
+          IS(k == c->bn, "what is to go back");
+          for (k = 0, j = 0; j < 4; ++j) {
+            for (m = c->e[j].d; m; m = m->n)
+              ++hd[m->f];
+            k += c->e[j].q != 0;
+          }
+          for (j = 0; j < 4; ++j) {
+            IS(hd[j] == c->e[j].c, "how many are whose");
+            IS(c->e[j].w <= c->mx + 1, "one wants more than it can hold");
+            IS(c->e[j].ll < sizeof (c->e[j].lb) || c->e[j].z
+             || ((unsigned int)c->e[j].lb[0] << 24 | (unsigned int)c->e[j].lb[1] << 16 | (unsigned int)c->e[j].lb[2] << 8 | c->e[j].lb[3]) <= c->ml, "an item too long begun");
+          }
+          IS(c->tw <= c->mx + 1, "a turn for more than can be held");
+          IS(k == c->wn, "who wants");
+          for (k = 0; k < c->wn; ++k)
+            for (j = 0; j < (int)k; ++j)
+              IS(c->wq[j] != c->wq[k], "one wants twice");
+          IS(c->rn <= c->rm && c->cs <= c->mx && c->s <= c->mx, "a size");
+        }
+        pthread_mutex_unlock(&c->m);
+        if (bad) {
+          printf("seed %lu position %u\n", seed + i, l);
+          return (1);
+        }
+      }
+    } else switch (i) {
 
     case 0:                                 /* said it held nothing, and was given an item there */
       say(1, SHUTS, 0, 0, 0, 0); say(2, EMPTY | HUNGRY, 0, 0, 1, 0); say(3, SHUTS, 0, 0, 0, 1); fold(c, &cb);
@@ -775,6 +991,10 @@ hand(void)
       b = malloc(chanBlb_tSize(1));
       b->l = 1;
       IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut, "no Put");
+      b = malloc(chanBlb_tSize(1));
+      b->l = 1;
+      IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsTmo, "a Put past the ring's size");
+      free(b);
       IS(c->qn == 4 && !cb.propose(c, 0, 0) && !cb.propose(c, mb, sizeof (mb)), "put to a full ring");
       for (j = 0; j < 6; ++j) {
         say(1, 0, 0, 0, 0, 10); fold(c, &cb);
@@ -804,6 +1024,309 @@ hand(void)
       IS(c->qs == q + 1 && c->e[1].in && !c->mh && !c->ph, "no message, and something of it");
       break;
 
+    case 36:                                /* one asked for comes once its Channel is shut: it goes on to the others */
+      chanOpen(h);
+      pthread_create(&t, 0, parked, h);
+      pthread_detach(t);
+      while (chanOp(-1, h, 0, chanOpPut) != chanOsPut)
+        usleep(1000);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[12] == 1, "does not ask");
+      say(1, 0, 0, 0, 0, 1); U[0].k = 4; fold(c, &cb);
+      chanShut(h);
+      chanStrBlbAcFLSOdo(c);
+      IS(c->rn == 1 && chanOp(-1, h, (void **)&b, chanOpGet) == chanOsSht, "a Get after one was refused");
+      IS(cb.propose(c, mb, sizeof (mb)) == HDR + 5 && !c->rn, "kept from the others");
+      break;
+
+    case 37:
+    case 38:                                /* one too long: shut at once, and what is here goes on */
+      c->s = 4;
+      for (j = 0; j < 3; ++j) {
+        b = malloc(chanBlb_tSize(65));
+        b->l = j == 2 ? 65 : 1;
+        IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut, "no Put");
+      }
+      chanStrBlbAcFLSOdo(c);
+      IS(c->rn == 2 && chanOp(-1, h, (void **)&b, chanOpGet) == chanOsSht, "a Get after one too long");
+      IS(cb.propose(c, mb, sizeof (mb)) == HDR + 5 && c->rn == 1, "kept from the others");
+      break;
+
+    case 39:                                /* a turn asked for by a Get that gave up: it may be back, so longer next */
+    case 41:                                /* by a chanAll that can not go for another Channel: no longer for that */
+      chanOpen(h);
+      o.c = h;
+      pthread_create(&t, 0, i == 39 ? brief : never, i == 39 ? (void *)h : &o);
+      pthread_detach(t);
+      while (chanOp(-1, h, 0, chanOpPut) != chanOsPut)
+        usleep(1000);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[12] == 1, "does not ask");
+      while (i == 39 && chanOp(-1, h, 0, chanOpPut) == chanOsPut)
+        usleep(1000);
+      U[0].k = 4; say(1, 0, 0, 0, 1, 0); say(3, 0, 0, 0, 0, 2); fold(c, &cb);
+      IS(c->th == 0 && c->qn == 2, "no turn");
+      chanStrBlbAcFLSOdo(c);
+      usleep(20000);                        /* it looks */
+      IS(!cb.propose(c, mb, sizeof (mb)) || !(mb[0] & FINAL), "waits for no Get");
+      U[0].k = c->fl ? 4 : 1; fold(c, &cb);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[0] & FINAL, "keeps the turn");
+      IS(c->ch == (i == 39 ? 2 : 1), "how long it waits next");
+      IS(chanOp(-1, h, (void **)&b, chanOpGet) == chanOsTmo, "a Get after the turn");
+      break;
+
+    case 42:                                /* no memory once past the end: none is needed */
+      b = malloc(chanBlb_tSize(1));
+      b->l = 1;
+      b->b[0] = 'x';
+      IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut, "no Put");
+      say(1, SHUTS | HUNGRY, 0, 0, 1, 0); say(2, SHUTS, 0, 0, 0, 0); fold(c, &cb);
+      IS(cb.propose(c, mb, sizeof (mb)) == HDR + 5 && !c->rn, "not proposed");
+      U[0].k = 0; say(1, EMPTY, 0, 0, 0, 0); say(2, EMPTY, 0, 0, 0, 0); say(3, EMPTY, 0, 0, 0, 0); fold(c, &cb);
+      Few = 0;
+      c->a = few;
+      fold(c, &cb);
+      c->a = (void *(*)(void *, unsigned long))realloc;
+      IS(!(chanStrBlbAcFLSOdo(c) & chanStrBlbAcFLSOstop), "stopped past the end");
+      IS(chanOp(1000000000, h, (void **)&b, chanOpGet) == chanOsGet && b->b[0] == 'x', "its own Get does not have it");
+      free(b);
+      break;
+
+    case 43:
+    case 44:                                /* a Get that comes to an idle seat is heard, and while it waits the seat rests */
+      for (j = 0; j < 3; ++j) {
+        chanStrBlbAcFLSOdo(c);
+        usleep(5000);
+      }
+      IS(!c->kd, "kicked for nothing");
+      chanOpen(h);
+      pthread_create(&t, 0, parked, h);
+      pthread_detach(t);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->kd); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->kd, "a Get waits, and no kick");
+      pthread_mutex_unlock(&c->m);
+      chanStrBlbAcFLSOdo(c);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[12] == 1, "does not ask");
+      U[0].k = 4; fold(c, &cb);
+      q = S[0].kicks;
+      for (j = 0; j < 50; ++j) {
+        chanStrBlbAcFLSOdo(c);
+        usleep(1000);
+      }
+      IS(S[0].kicks - q < 3, "goes round while a Get waits");
+      break;
+
+    case 45:
+    case 46:                                /* a shutdown is heard by an idle seat, a Get waiting or not */
+      if (i == 46) {
+        chanOpen(h);
+        pthread_create(&t, 0, parked, h);
+        pthread_detach(t);
+        while (chanOp(-1, h, 0, chanOpPut) != chanOsPut)
+          usleep(1000);
+      }
+      for (j = 0; j < 3; ++j) {
+        chanStrBlbAcFLSOdo(c);
+        usleep(5000);
+      }
+      IS(!c->kd, "kicked for nothing");
+      chanShut(h);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->kd); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->kd && c->sh, "shut, and no kick");
+      pthread_mutex_unlock(&c->m);
+      break;
+
+    case 48:                                /* a Put that waits is heard, though Gets came: the common ring has room */
+      for (j = 0; j < 2; ++j) {
+        b = malloc(chanBlb_tSize(1));
+        b->l = 1;
+        IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut, "no Put");
+        if (!j && chanOp(-1, h, (void **)&b, chanOpGet) == chanOsGet)
+          free(b);
+      }
+      chanStrBlbAcFLSOdo(c);
+      usleep(5000);
+      IS(!c->kd && !cb.propose(c, 0, 0), "a reason, and none waits");
+      chanOpen(h);
+      pthread_create(&t, 0, putone, h);
+      pthread_detach(t);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->kd); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->kd, "a Put waits, and no kick");
+      pthread_mutex_unlock(&c->m);
+      IS(cb.propose(c, 0, 0), "a Put waits, there is room, and no reason");
+      q = S[0].kicks;
+      for (j = 0; j < 50; ++j) {
+        chanStrBlbAcFLSOdo(c);
+        usleep(1000);
+      }
+      IS(S[0].kicks - q < 3, "goes round while a Put waits");
+      break;
+
+    case 49:                                /* a turn, one gotten, no other to come and others wait: it closes at once */
+      chanOpen(h);
+      pthread_create(&t, 0, parked, h);
+      pthread_detach(t);
+      while (chanOp(-1, h, 0, chanOpPut) != chanOsPut)
+        usleep(1000);
+      c->gs = 1;
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[12] == 2, "does not ask");
+      U[0].k = 4; say(1, 0, 0, 0, 1, 0); say(3, 0, 0, 0, 0, 2); fold(c, &cb);
+      IS(c->th == 0 && c->qn == 2, "no turn");
+      chanStrBlbAcFLSOdo(c);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->tk); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->tk == 1 && c->tw == 2, "none gotten");
+      pthread_mutex_unlock(&c->m);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[0] & FINAL, "keeps the turn with none to come");
+      break;
+
+    case 51:                                /* the same, and the Channel says one is to come: kept, for as long as it says */
+      chanOpen(h);
+      pthread_create(&t, 0, parked, h);
+      pthread_detach(t);
+      while (chanOp(-1, h, 0, chanOpPut) != chanOsPut)
+        usleep(1000);
+      c->gs = 1;
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[12] == 2, "does not ask");
+      U[0].k = 4; say(1, 0, 0, 0, 1, 0); say(3, 0, 0, 0, 0, 2); fold(c, &cb);
+      chanStrBlbAcFLSOdo(c);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->tk); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->tk == 1 && c->tw == 2, "none gotten");
+      pthread_mutex_unlock(&c->m);
+      w = c->w;
+      c->w = tocome;
+      c->x = c;
+      IS(!cb.propose(c, mb, sizeof (mb)) || !(mb[0] & FINAL), "closes the turn with one to come");
+      c->w = w;
+      c->x = h;
+      U[0].k = c->fl ? 4 : 1; fold(c, &cb);
+      IS(cb.propose(c, mb, sizeof (mb)) && mb[0] & FINAL, "keeps the turn");
+      break;
+
+    case 52:                                /* a Get of one from the others leaves one of its own first: it is heard, with a Put that waits */
+    case 54:                                /* or another process that wants */
+      say(1, 0, 0, 0, i == 54 ? 2 : 0, 0); say(3, 0, 0, 0, 0, 1); U[0].k = 3; say(0, 0, 0, 0, 1, 0); fold(c, &cb);
+      IS(c->rn == 1, "not given");
+      b = malloc(chanBlb_tSize(1));
+      b->l = 1;
+      IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut && c->rn == 2, "no Put"); /* the Channel has not asked yet */
+      chanStrBlbAcFLSOdo(c);
+      if (i == 52) {
+        chanOpen(h);
+        pthread_create(&t, 0, putone, h);
+        pthread_detach(t);
+        while (chanOp(-1, h, 0, chanOpGet) != chanOsGet)
+          usleep(1000);
+      }
+      for (j = 0; j < 3; ++j) {
+        usleep(5000);
+        chanStrBlbAcFLSOdo(c);
+      }
+      IS(!c->kd && !cb.propose(c, 0, 0), "a reason before the Get");
+      IS(chanOp(-1, h, (void **)&b, chanOpGet) == chanOsGet, "no Get");
+      free(b);
+      IS(c->kd, "one of its own can go, and no kick");
+      IS(cb.propose(c, 0, 0), "one of its own can go, and no reason");
+      break;
+
+    case 56:                                /* but one from the others, first, goes to none: no position is spent on it */
+      for (j = 0; j < 2; ++j) {                  /* two positions, one each */
+        say(3, 0, 0, j, 0, 1); say(0, 0, 0, j, 1, 0); fold(c, &cb);
+      }
+      IS(c->rn == 2, "not given");
+      chanStrBlbAcFLSOdo(c);
+      chanOpen(h);
+      pthread_create(&t, 0, putone, h);
+      pthread_detach(t);
+      while (chanOp(-1, h, 0, chanOpGet) != chanOsGet)
+        usleep(1000);
+      IS(chanOp(-1, h, (void **)&b, chanOpGet) == chanOsGet, "no Get");
+      free(b);
+      IS(c->rn == 1 && !cb.propose(c, 0, 0), "a reason, and none can go");
+      break;
+
+    case 57:                                /* gone on without in its turn, and back saying it took more than it was given */
+      say(1, 0, 0, 0, 3, 0); say(3, 0, 0, 0, 0, 3); fold(c, &cb);
+      IS(c->th == 1 && c->tw == 3 && c->qn == 3, "no turn");
+      U[1].k = 0; fold(c, &cb);
+      IS(c->e[1].dt == 1 && !c->qn && c->e[3].c == 3, "not in doubt");
+      say(1, 0, 1, 200, 0, 0); fold(c, &cb);
+      IS(c->e[1].dt == 1 && c->e[1].d && c->e[3].c == 3, "believed");
+      say(1, 0, 1, 1, 0, 0); fold(c, &cb);
+      IS(c->e[1].dt == 1 && c->e[3].c == 2, "a true count not taken");
+      say(1, FINAL, 1, 200, 0, 0); fold(c, &cb);
+      IS(!c->e[1].dt && !c->e[1].d && c->qn == 2 && c->e[3].c == 2, "the rest not back");
+      IS(c->q && c->q->n && !c->q->n->n && c->q->q < c->q->n->q, "back out of order");
+      break;
+
+    case 58: case 59: case 60: case 61: case 62: case 63: case 64: case 65:
+      if (i > 58)                           /* its ring begun near its end: what is left when all ends comes in order */
+        c->rh = c->rm - (i - 58);
+      c->s = 4;
+      c->t |= chanSsCanPut;
+      chanStrBlbAcFLSOdo(c);
+      for (j = 0; j < 4; ++j) {
+        b = malloc(chanBlb_tSize(1));
+        b->l = 1;
+        b->b[0] = 'a' + j;
+        if (chanOp(-1, h, (void **)&b, chanOpPut) != chanOsPut) {
+          free(b);
+          break;
+        }
+      }
+      q = j;
+      IS(q > 2, "no room");
+      say(1, SHUTS | HUNGRY, 0, 0, 1, 0); say(2, SHUTS, 0, 0, 0, 0); fold(c, &cb);
+      IS(cb.propose(c, mb, sizeof (mb)) > HDR && c->rn + 1 == q, "not one proposed");
+      U[0].k = 0; say(1, EMPTY, 0, 0, 0, 0); say(2, EMPTY, 0, 0, 0, 0); say(3, EMPTY, 0, 0, 0, 0); fold(c, &cb);
+      IS(c->ed && c->rn == q, "one lost at the end");
+      chanStrBlbAcFLSOdo(c);
+      for (j = 0; j < (int)q; ++j)
+        if (chanOp(1000000000, h, (void **)&b, chanOpGet) == chanOsGet) {
+          IS(b->b[0] == 'a' + j, "out of order");
+          free(b);
+        } else
+          IS(0, "not gotten");
+      break;
+
+    case 66:                                /* shut, and none to Get here: its ring goes to the others, in order */
+    case 67:                                /* the same, and the Channel was last told that none can be gotten */
+      c->rh = c->rm - 1;
+      c->s = 4;
+      c->t |= chanSsCanPut;
+      chanStrBlbAcFLSOdo(c);
+      for (j = 0; j < 3; ++j) {
+        b = malloc(chanBlb_tSize(1));
+        b->l = 1;
+        b->b[0] = 'a' + j;
+        IS(chanOp(-1, h, (void **)&b, chanOpPut) == chanOsPut, "no room");
+      }
+      chanShut(h);
+      for (j = 0; j < 1000 && (pthread_mutex_lock(&c->m), !c->sh); ++j) {
+        pthread_mutex_unlock(&c->m);
+        usleep(1000);
+      }
+      IS(c->sh, "not shut");
+      if (i == 67)
+        c->t &= ~chanSsCanGet;
+      pthread_mutex_unlock(&c->m);
+      say(1, HUNGRY, 0, 0, 4, 0); fold(c, &cb);
+      IS(cb.propose(c, mb, sizeof (mb)) == HDR + 15 && !c->rn, "some left");
+      IS(mb[HDR + 4] == 'a' && mb[HDR + 9] == 'b' && mb[HDR + 14] == 'c', "out of order");
+      break;
+
     default:                                /* no memory from each allocation on, and then some again */
       Few = (i - 15) / 2;
       c->a = few;
@@ -831,11 +1354,14 @@ hand(void)
       break;
     }
     chanShut(h);
-    usleep(20000);                          /* its two threads leave */
+    usleep(20000);                          /* its three threads leave */
     acFree(a);
     chanClose(h);
   }
-  printf("%s hand\n", bad ? "FAILED" : "ok");
+  if (count)
+    printf("ok lies: %lu positions, %d ends\n", np, ne);
+  else
+    printf("%s hand\n", bad ? "FAILED" : "ok");
   return (bad != 0);
 }
 
@@ -856,18 +1382,19 @@ main(int argc, char **argv)
   char *k;
   int i, j, ne, ms, tf, mx, bad;
 
-  if (argc == 2 && !strcmp(argv[1], "hand")) {
+  if ((argc == 2 && !strcmp(argv[1], "hand")) || (argc == 4 && !strcmp(argv[1], "lies"))) {
     chanInit((void *(*)(void *, unsigned long))realloc, free);
     if (pipe(S[0].fd))
       return (2);
     fcntl(S[0].fd[1], F_SETFL, O_NONBLOCK);
     alarm(60);
-    return (hand());
+    return (argc == 2 ? hand(0, 0) : (i = atoi(argv[3])) > 0 ? hand(strtoul(argv[2], 0, 0), i) : 2);
   }
   if (argc < 8 || !(k = strstr(argv[3], "t=")) || (tf = atoi(k + 2)) < 0)
     return (2);
   setvbuf(stdout, 0, _IOLBF, 0);
   Glob = argv[1][0] == 'g';
+  Slow = argv[1][1] == 's';
   mx = atoi(argv[2]);
   alarm(atoi(argv[4]) + 20);
   Digest = calloc(MAXPOS, sizeof (*Digest));
@@ -889,6 +1416,8 @@ main(int argc, char **argv)
       if ((S[N].z = strstr(argv[i], ",z") != 0))
         S[N].lz = ++Lie;
       S[N].o = strstr(argv[i], ",o") != 0;
+      S[N].b = strstr(argv[i], ",b") != 0;
+      S[N].d = strstr(argv[i], ",d") != 0;
       ++N;
     }
   chanInit((void *(*)(void *, unsigned long))realloc, free);
@@ -948,6 +1477,13 @@ main(int argc, char **argv)
       pthread_create(&t, 0, other, &S[i]);
       pthread_detach(t);
     }
+    if (S[i].b) {
+      chanOpen(S[i].c);
+      pthread_create(&t, 0, never, &S[i]);
+      pthread_detach(t);
+      while (chanOp(-1, S[i].c, 0, chanOpPut) != chanOsPut)
+        usleep(100);
+    }
     for (j = 0; j < S[i].ng + S[i].np; ++j) {
       A[i][j].s = &S[i];
       A[i][j].t = j < S[i].np ? j : j - S[i].np;
@@ -984,23 +1520,37 @@ main(int argc, char **argv)
             free(b);
         } else {
           j = 1;
-          if (S[ev[i].s].z)
-            S[ev[i].s].z = 0;
+          pthread_mutex_lock(&M);
+          S[ev[i].s].z = 0;
           S[ev[i].s].kill = 1;
+          pthread_mutex_unlock(&M);
         }
       }
     pthread_mutex_lock(&M);
-    /* what the living put: the killed seat's own, and what it had, may be lost */
+    /* a killed seat's own may be lost, and as many of the others' as it could
+     * have had: its own are counted, or a loss of theirs would pass for one */
     for (l = 0, i = 0; i < N; ++i)
       if (S[i].lz && es)
         l += Want;
-      else if (S[i].kill && S[i].dead != 1)
-        l += S[i].np * S[i].items + (Glob ? mx + 1 : 3 * (mx + 1));
-    for (lo = 0, i = 0; i < N; ++i)
-      if (S[i].out && S[i].over & 1 && !S[i].kill)
+      else if (S[i].kill && S[i].dead != 1) {
+        int p, q;
+
+        l += Glob ? mx + 1 : 3 * (mx + 1);
+        for (p = 0; p < S[i].np; ++p)
+          for (q = 0; q < S[i].items; ++q)
+            l += Seen[i][p][q] != 2;
+      }
+    for (lo = 0, tf = 0, i = 0; i < N; ++i)
+      if (S[i].out && S[i].over & 1 && !S[i].kill) {
+        if (pthread_mutex_trylock(&S[i].x->m)) {
+          tf = 1;                           /* a seat takes M with this held: not both ways */
+          break;
+        }
         lo += S[i].x->rn;                   /* its own to keep, exactly */
+        pthread_mutex_unlock(&S[i].x->m);
+      }
     l += lo;
-    ms = Got + l >= Want;
+    ms = !tf && Got + l >= Want;
     for (i = 0; i < ne; ++i)                /* the shuts, and what comes with them, all to happen */
       ms &= !ev[i].at || !es;
     for (i = 0; i < N; ++i)
@@ -1023,7 +1573,7 @@ main(int argc, char **argv)
   for (i = tf = 0; i < N; ++i)
     tf |= S[i].z;
   for (i = ne = 0; i < N; ++i)
-    if (S[i].works > 2UL * acFakeFolded(fk, 0) + 100)
+    if (S[i].works > 2UL * acFakeFolded(fk, i) + 100)
       ++ne;                                 /* spun */
   for (i = 0; Sh + Lie <= T && i < N; ++i)  /* a liar can say it is shut */
     if (S[i].over)
@@ -1044,15 +1594,17 @@ main(int argc, char **argv)
     for (i = 0; i < N; ++i) {
       struct ctx *c = S[i].x;
 
-      printf(" %d: t %d ring %u/%u common %u/%u want %u turn %u(%u) taken %u/%u+%u mine %u cl %d cu %d gm %d pm %d kd %d ar %d fl %u ob %d nd %d ed %d x %d o %d over %d gone %d in %d doubt %u applied %lu folded %u gw %d pw %d\n"
-       ,i, (int)c->t, c->rn, c->s, c->qn, c->cs, c->wn, c->th, c->tn, c->tk, c->tb, c->tw, c->mt, c->cl, c->cu != 0, c->gm, c->pm
-       ,c->kd, c->ar, c->fl, c->ob != 0, c->nd, c->ed, c->e[i].x, c->e[i].o, S[i].over, S[i].gone, c->e[i].in, c->e[i].dt, c->ap, acFakeFolded(fk, i)
+      printf(" %d: t %d ring %u/%u common %u/%u want %u turn %u(%u) taken %u/%u+%u mine %u cl %d cu %d kd %d ar %d fl %u ob %d nd %d ed %d x %d o %d over %d gone %d in %d doubt %u applied %lu folded %u gw %d pw %d\n"
+       ,i, (int)c->t, c->rn, c->s, c->qn, c->cs, c->wn, c->th, c->tn, c->tk, c->tb, c->tw, c->mt, c->cl, c->cu != 0
+       ,c->kd, c->wg.ar + 2 * c->wp.ar, c->fl, c->ob != 0, c->nd, c->ed, c->e[i].x, c->e[i].o, S[i].over, S[i].gone, c->e[i].in, c->e[i].dt, c->ap, acFakeFolded(fk, i)
        ,chanOp(-1, S[i].c, 0, chanOpPut) == chanOsPut, chanOp(-1, S[i].c, 0, chanOpGet) == chanOsGet);
     }
   pthread_mutex_unlock(&M);
   if (bad)
     _exit(1);
+  pthread_mutex_lock(&M);
   Stop = 1;
+  pthread_mutex_unlock(&M);
   for (i = 0; i < N; ++i)
     pthread_join(S[i].l, 0);
   acFakeFree(fk);

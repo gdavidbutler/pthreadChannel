@@ -22,8 +22,8 @@
  *
  * Blocking is a waiter count plus a blocking guard, not a condition
  * variable. So this model does not represent waking a particular waiter and
- * says nothing about arrival order or starvation; chanAll.pml
- * -DTEST_FAIRNESS covers that. Written as a spin instead of a guard, the
+ * says nothing about arrival order or starvation; chanSem.pml
+ * and chanWake.pml cover that. Written as a spin instead of a guard, the
  * wait loop is always enabled and weak fairness admits an infinite
  * non-productive cycle, which is what made termination unprovable here.
  *

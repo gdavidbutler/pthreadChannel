@@ -26,6 +26,7 @@ clean:
 	rm -f chanBlbChnVlq.o chanBlbChnNetstring.o chanBlbChnFcgi.o chanBlbChnNetconf10.o chanBlbChnNetconf11.o chanBlbChnHttp1.o
 	rm -f chanBlbTrnFd.o chanBlbTrnFdStream.o chanBlbTrnFdDatagram.o
 	rm -f test_chanOne test_chanAll
+	rm -f chanCheck.o chanCheckApp.o chanCheck
 	rm -f squint pipeproxy sockproxy floydWarshall datagramchat
 	rm -f chanBlbStrSQL.o
 	rm -f chanBlbStrSQLtest
@@ -85,6 +86,12 @@ test_chanOne: test/test_chanOne.c chan.h chan.o
 
 test_chanAll: test/test_chanAll.c chan.h chan.o
 	$(CC) $(CFLAGS) -o test_chanAll test/test_chanAll.c chan.o -lpthread
+
+# chan.c itself through every order its threads can take, see test/chanCheck/chanCheck.c
+chanCheck: test/chanCheck/chanCheck.c test/chanCheck/chanCheckApp.c test/chanCheck/chanCheck.h test/chanCheck/pthread.h chan.c chan.h Str/chanStrFIFO.c Str/chanStrFIFO.h Str/chanStrFLSO.c Str/chanStrFLSO.h
+	$(CC) -Itest/chanCheck $(CFLAGS) -fsanitize=thread -c test/chanCheck/chanCheckApp.c
+	$(CC) -Itest/chanCheck $(CFLAGS) -c test/chanCheck/chanCheck.c
+	$(CC) -o chanCheck chanCheck.o chanCheckApp.o
 
 squint: example/squint.c chan.h chan.o
 	$(CC) $(CFLAGS) -o squint example/squint.c chan.o -lpthread

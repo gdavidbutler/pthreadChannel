@@ -31,6 +31,7 @@
 typedef enum chanSs { /* bit map */
   chanSsCanPut = 1 /* not full */
  ,chanSsCanGet = 2 /* not empty */
+ ,chanSsNone = 4   /* neither now: not zero, which is a shutdown */
 } chanSs_t;
 
 /* Channel Store deallocation
@@ -38,6 +39,7 @@ typedef enum chanSs { /* bit map */
  *
  * takes:
  *  a pointer to a Store closure,
+ *  the state the Channel had of it last
  */
 typedef void
 (*chanSd_t)(
@@ -49,6 +51,7 @@ typedef void
 typedef enum chanSo {
   chanSoGet
  ,chanSoPut
+ ,chanSoNop /* none: say the state. Only for a Store that uses its wake function */
 } chanSo_t;
 
 /* Channel Store wait */
@@ -63,10 +66,17 @@ typedef enum chanSw { /* bit map */
  * takes:
  *  a pointer to a Store closure,
  *  the operation the Channel wants to perform on the Store
- *  indication of waiting Gets and Puts
- *  and a value pointer
+ *  indication of waiting Gets and Puts: one woken, and on its way, is not waiting
+ *   but with chanSoNop, that none is known to come: one on its way is, and one in a chanAll that could go but for another
+ *   Channel is not, as what that one does is not known here
+ *  and a value pointer (0 for chanSoNop)
  * Return the state of the Store as it relates to Get and Put.
- *  if zero, shutdown the channel
+ *  The Channel goes by it till the next call, so what changes it otherwise is followed by a call of the wake function.
+ *  if zero, shutdown the channel: no operation follows, nor chanSoNop, so what the Store still holds is its own to free
+ *
+ * It is called with this Channel locked, and by chanAll with others locked too.
+ *  So it must not use a Channel, this or any other, nor the wake function.
+ *  A Store that needs a Channel has a thread of its own to use it.
  */
 typedef chanSs_t
 (*chanSi_t)(
@@ -83,8 +93,16 @@ typedef chanSs_t
  *  a realloc() like function (from chanCreate)
  *  a free() like function (from chanCreate)
  *  a Store item deallocation function (from chanCreate)
- *  a wake function (update store state outside a store operation call)
+ *  a wake function
  *  a wake closure
+ *
+ * The wake function is for a Store that changes other than by its operations.
+ *  It has the Channel, locked, ask the Store its state, with chanSoNop, and wake who now can go.
+ *  So a state is never one the Store had before: it is what the Store says then.
+ *  Till it is asked the Channel goes by the state before: a Get or a Put that this let can still come, and is to be served.
+ *  A thread of the Store calls it, from the allocation call on till the deallocation call,
+ *  and holds no lock then that the Store's implementation function takes.
+ *  Called when the Channel is shut, it asks too, for the Gets of what is left.
  *
  * provides:
  *  a Store deallocation function or zero
@@ -94,14 +112,14 @@ typedef chanSs_t
  * takes additioal specific arguments
  *
  * Return a Store state
- *  if zero, failed
+ *  if zero, failed, and it has freed what it took: the deallocation function is not called
  */
 typedef chanSs_t
 (*chanSa_t)(
   void *(*realloc)(void *, unsigned long)
  ,void (*free)(void *)
  ,void (*dealloc)(void *)
- ,int (*wake)(void *, chanSs_t)
+ ,void (*wake)(void *)
  ,void *wakeClosure
  ,chanSd_t *deallocation
  ,chanSi_t *implementation
@@ -113,6 +131,11 @@ typedef chanSs_t
  * Channel Init
  *
  * Must be called to provide thread safe realloc and free implementations
+ *  They may be called with Channels locked: they must not use a Channel, nor be a cancellation point.
+ *
+ * A thread may be cancelled while it waits on a Channel.
+ *  Its cancel type must be PTHREAD_CANCEL_DEFERRED, as every thread starts:
+ *  it is each thread's own, so this can not set it, and asynchronous could end a thread that holds a Channel's lock.
  */
 void
 chanInit(
@@ -245,6 +268,9 @@ typedef enum chanAl {
  *   0 block
  *  -1 non-blocking
  * All entries are operated or none are, at every nsTimeout.
+ *  Name a Channel for one Get or one Put at the most: each is found able to go before any does, and one can end that of the next.
+ * A chanOpSht entry is not waited for: chanAlEvt if its Channel is shut, else it takes no part.
+ *  To wait for a shutdown, monitor it with chanOne.
  * Only chanAlEvt and chanAlOp set chanOs_t, the others operate nothing.
  */
 chanAl_t

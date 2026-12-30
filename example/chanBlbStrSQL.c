@@ -144,7 +144,7 @@ chanBlbStrSQLa(
   void *(*a)(void *, unsigned long)
  ,void (*f)(void *)
  ,void (*u)(void *)
- ,int (*w)(void *, chanSs_t)
+ ,void (*w)(void *)
  ,void *x
  ,chanSd_t *d
  ,chanSi_t *i

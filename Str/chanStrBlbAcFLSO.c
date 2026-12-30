@@ -44,24 +44,14 @@
  * chanStrFLSO judges its size an item at a time.  The chain moves many at
  * once, so what crosses it is judged once a launch and once a delivery.
  *
- * Changing the Channel's idea of the Store.  The Channel keeps the status the
- * Store last returned, and its wake function only adds to it.  Were it added to
- * while a thread is in the Store, the last item could be gotten between the
- * decision and the wake, and the next Get find nothing.  So:
- *  - with neither status set no thread can be in the Store: wake
- *  - else a door is open: the seat's own non-blocking Put or Get, known here
- *    by the address of its value, returns the status as it is, under the
- *    Channel's lock.  It takes an item only when asked to
- * A door is refused only while a thread waits that this side could serve: one
- * woken and on its way, which itself returns the status as it is.  Or one that
- * waits in chanAll for another Channel too: it is first and those behind it
- * wait, as on any Channel, and here that is the turn and the end too.
+ * What the Channel has as the state of the Store (t) is what STATE was when it
+ * last asked.  A delivery and a launch change that without the Channel, so the
+ * seat's thread has it ask again (w), after them (chanStrBlbAcFLSOdo).  Till then
+ * a Get can still come on the state it had: so what that said is here stays here.
+ * A turn is over only once it has been asked, and said that nothing can be gotten.
  *
- * One Put wakes one Get.  Items that arrive together do not, so while such a
- * backlog lasts (gm, pm) a Get that leaves items behind, with Gets waiting,
- * returns not CanGet, and the seat opens it again, waking the next.  Places
- * for Puts the same.  Places added where a Put could already go wake nobody,
- * and an arriving Put stands behind those waiting: the seat's Get wakes one.
+ * In hybrid mode an item of this process leaves by a Get of the seat's thread, known
+ * here by the address of its value: one here that waits, and came first, is ahead of it.
  *
  * The end.  A process whose Channel is shut says so in a message.  At the
  * position by which more than t have, a correct one's application asked, and
@@ -84,7 +74,6 @@
 #define LEAVES 8                    /* what it wanted it wants no more */
 #define SHUTS 16                    /* its Channel is shut */
 #define EMPTY 32                    /* the end: it holds nothing */
-#define NEITHER ((chanSs_t)4)       /* neither CanGet nor CanPut, and not a shutdown */
 
 struct itm {
   struct itm *n;
@@ -130,11 +119,18 @@ struct peer {                       /* replicated */
   unsigned char z;                  /* it sent an item no correct process could: its items are not looked at */
 };
 
+/* a thread that waits for others to wait, once armed, and says so */
+struct wtr {
+  struct ctx *c;
+  chanOp_t o;                       /* chanOpPut for a Get, chanOpGet for a Put */
+  unsigned char ar;                 /* it is to wait */
+};
+
 struct ctx {
   void *(*a)(void *, unsigned long);
   void (*f)(void *);
   void (*d)(void *);
-  int (*w)(void *, chanSs_t);
+  void (*w)(void *);
   void *x;
   void (*k)(void *);
   void *kx;
@@ -146,7 +142,7 @@ struct ctx {
   struct itm *ob;                   /* the item leaving */
   struct itm *sn;                   /* those that left, until they land */
   struct itm **snt;
-  void *mv;                         /* the seat's own operations */
+  void *mv;                         /* the seat's own Get */
   struct peer *e;
   struct msg *mh;
   struct pos *ph;
@@ -156,6 +152,8 @@ struct ctx {
   struct itm *cu;                   /* global: the next to be gotten here */
   unsigned long qs;                 /* the last place given */
   unsigned long ap;                 /* positions applied */
+  struct wtr wg;                    /* for Gets */
+  struct wtr wp;                    /* for Puts */
   pthread_mutex_t m;
   pthread_cond_t v;
   unsigned int mx;
@@ -187,13 +185,9 @@ struct ctx {
   unsigned int ch;                  /* positions to wait */
   chanSs_t t;                       /* the status the Channel has */
   unsigned char g;                  /* global */
-  unsigned char dr;                 /* the seat's Get takes the item */
   unsigned char cl;                 /* this turn is closing */
-  unsigned char gm;
-  unsigned char pm;
+  unsigned char nc;                 /* when last asked, no Get here was to come */
   unsigned char kd;                 /* kicked */
-  unsigned char ar;                 /* the waiting thread is to wait */
-  unsigned char wk;                 /* a Put woke a Get here, which has not come: an item is its */
   unsigned char av;                 /* a launch is asked for.  The seat's thread's alone */
   unsigned char fp;                 /* the last position had items over */
   unsigned char fs;                 /* the same, or Puts wait elsewhere as each was last heard */
@@ -210,6 +204,9 @@ struct ctx {
 /* is there an item for a Get, a place for a Put */
 #define GETS(C) (C->g && !C->ed ? C->th == C->me && !C->cl && C->cu && C->tk - C->tb < C->tw : C->rn != 0)
 #define PUTSOK(C) (!C->nd && C->rn <= C->s)
+
+/* the state of the Store.  Known to be shut, with nothing to be gotten, it stays so: what comes goes to the others */
+#define STATE(C) ((GETS(C) && (!C->sh || C->t & chanSsCanGet) ? chanSsCanGet : 0) | (PUTSOK(C) ? chanSsCanPut : 0))
 
 static void
 chanStrBlbAcFLSOd(
@@ -282,20 +279,20 @@ chanStrBlbAcFLSOi(
  ,void **v
 ){
   unsigned int s;
+  chanSs_t t;
   int k;
 
   if (!c)
     return (0);
   pthread_mutex_lock(&C->m);
   k = 0;
-  if (v == &C->mv) {
-    *v = 0;
-    if (o == chanSoGet && C->dr) {
-      *v = C->r[C->rh];
-      if (++C->rh == C->rm)
-        C->rh = 0;
-      --C->rn;
-    }
+  if (o == chanSoNop)
+    C->nc = (w & chanSwNoGet) != 0;
+  else if (v == &C->mv) {
+    *v = C->r[C->rh];
+    if (++C->rh == C->rm)
+      C->rh = 0;
+    --C->rn;
   } else if (o == chanSoPut && (*(chanBlb_t **)v)->l > C->ml) {
     /* the application's error, which a Store cannot refuse: shut, not lost in silence */
     C->d(*v);
@@ -316,14 +313,11 @@ chanStrBlbAcFLSOi(
     C->ra[s] = 0;
     ++C->rn;
     C->fd = 0;
-    if (!C->g && !(C->t & chanSsCanGet) && !(w & chanSwNoGet))
-      C->wk = 1;
     if (!C->g && C->rn > C->s && !(w & chanSwNoGet) && C->s < C->mx)
       ++C->s;
     k = 1;
   } else {
     ++C->lg;
-    C->wk = 0;
     if (C->g && !C->ed) {
       *v = C->cu->b;
       C->cu->b = 0;
@@ -335,41 +329,25 @@ chanStrBlbAcFLSOi(
     } else {
       if (C->rn > C->s && !(w & chanSwNoPut) && C->s < C->mx)
         ++C->s;
+      k = C->ra[C->rh];
       *v = C->r[C->rh];
       if (++C->rh == C->rm)
         C->rh = 0;
       --C->rn;
+      k = k && C->rn && !C->ra[C->rh]; /* one of this process's is first now: it may go to the others */
       if (!C->rn && (w & chanSwNoPut) && !C->fs && C->s)
         --C->s;
-      k = C->fd || (C->nd && !C->rn) || (!C->rn && !(w & chanSwNoGet) && !(C->e && C->e[C->me].q && C->e[C->me].h));
+      k = k || C->fd || (C->nd && !C->rn) || (!C->rn && !(w & chanSwNoGet) && !(C->e && C->e[C->me].q && C->e[C->me].h));
     }
   }
-  s = 0;
-  if (GETS(C)) {
-    if (o == chanSoGet && C->gm && !C->ed && !(w & chanSwNoGet))
-      k = 1;
-    else
-      s |= chanSsCanGet;
-    if (w & chanSwNoGet)
-      C->gm = 0;
-  } else
-    C->gm = 0;
-  if (PUTSOK(C)) {
-    if (o == chanSoPut && C->pm && !(w & chanSwNoPut))
-      k = 1;
-    else
-      s |= chanSsCanPut;
-    if (w & chanSwNoPut)
-      C->pm = 0;
-  } else
-    C->pm = 0;
-  C->t = s ? (chanSs_t)s : NEITHER;
+  s = STATE(C);
+  t = C->t = s ? (chanSs_t)s : chanSsNone;
   if (k && !C->kd) {
     C->kd = 1;
     C->k(C->kx);
   }
   pthread_mutex_unlock(&C->m);
-  return (s ? (chanSs_t)s : NEITHER);
+  return (t);
 }
 
 /* wait for the Channel to be shut, and say so */
@@ -385,7 +363,7 @@ shutter(
   pthread_mutex_lock(&C->m);
   if (s == chanOsSht)               /* else no memory to wait with: chanStrBlbAcFLSOdo finds it */
     C->sh = 1;
-  pthread_cond_signal(&C->v);
+  pthread_cond_broadcast(&C->v);
   if (!C->kd) {
     C->kd = 1;
     C->k(C->kx);
@@ -395,26 +373,29 @@ shutter(
   return (0);
 }
 
-/* wait for a Get to wait, and say so */
+/* wait for a Get to wait, or a Put, and say so */
 static void *
 waiter(
-  void *c
+  void *v
 ){
+#define W ((struct wtr *)v)
+  void *c;
   chan_t *h;
   chanOs_t s;
 
+  c = W->c;
   h = C->c;
   for (;;) {
     pthread_mutex_lock(&C->m);
-    while (!C->ar && !C->sh)
+    while (!W->ar && !C->sh)
       pthread_cond_wait(&C->v, &C->m);
     s = C->sh ? chanOsSht : chanOsNop;
     pthread_mutex_unlock(&C->m);
     if (s == chanOsSht)
       break;
-    s = chanOp(0, h, 0, chanOpPut);
+    s = chanOp(0, h, 0, W->o);
     pthread_mutex_lock(&C->m);
-    C->ar = 0;
+    W->ar = 0;
     if (s == chanOsSht)
       C->sh = 1;
     if (s != chanOsNop && !C->kd) { /* no memory to wait with: again when chanStrBlbAcFLSOdo says */
@@ -425,6 +406,7 @@ waiter(
   }
   chanClose(h);
   return (0);
+#undef W
 }
 
 /* every position whole here, in order.  Locked.  Return 0 where this seat could not */
@@ -453,7 +435,7 @@ apply(
 
   while ((p = C->ph) && !p->o) {
     if (C->ed)
-      goto over;                    /* past the end nothing lands */
+      goto over;
     q0 = C->qn;
     ta = pu = pw = go = 0;
     for (j = 0; j < C->n; ++j)
@@ -682,7 +664,6 @@ apply(
       }
       if (C->th == C->me && !C->cl) {
         for (C->cu = C->q; C->cu && !C->cu->b; C->cu = C->cu->n);
-        C->gm = 1;
       }
     } else {
       /* one each in turn, to those the position heard */
@@ -712,7 +693,6 @@ apply(
           C->ra[k] = 1;
           ++C->rn;
           C->fd = 1;
-          C->gm = 1;
           ++go;
         } else {
           C->fg = 1;
@@ -740,10 +720,8 @@ apply(
     if (go) {
       if (C->rn > go && C->s)
         --C->s;                     /* some of the last are still here */
-      else if (C->rn == go && C->fs && C->s < C->mx) {
+      else if (C->rn == go && C->fs && C->s < C->mx)
         ++C->s;
-        C->pm = 1;
-      }
     }
     if (!C->nd) {
       for (j = k = 0; j < C->n; ++j)
@@ -824,7 +802,6 @@ apply(
       acEnd(C->ac);
     }
     C->lg = 0;
-    C->wk = 0;
     if (C->th == C->me && C->cu && C->t & chanSsCanGet && C->pa < C->ch)
       ++C->pa;
 over:
@@ -860,7 +837,7 @@ cbChain(
   unsigned int j;
 
   pthread_mutex_lock(&C->m);
-  if (C->st)
+  if (C->st || C->ed)               /* past the end nothing lands */
     goto exit;
   C->av = 0;
   if (!(p = C->a(0, sizeof (*p))))
@@ -911,7 +888,7 @@ cbMessage(
   unsigned int l;
 
   pthread_mutex_lock(&C->m);
-  if (C->st)
+  if (C->st || C->ed)               /* past the end nothing lands */
     goto exit;
   /* no message, or a rotation or noop: kept as heard, of no length */
   l = h->verdict == AC_PASS && h->kind == AC_PAYLOAD ? h->len : 0;
@@ -967,6 +944,7 @@ cbPropose(
   unsigned int n;
   int gw;                           /* a Get waits here */
   int pw;                           /* a Put waits here */
+  int nt;                           /* a turn closes with one there and none taken, 2 though a Get waits */
   int lf;                           /* the launch leaves some it could not take: a Put it woke may have come since */
   chanOs_t s;
 
@@ -976,6 +954,22 @@ cbPropose(
   l = 0;
   if (C->st || C->ed)
     goto exit;
+  /* the look that says no Get is here has the next one said: were it another
+   * look, one could leave between the two, and the next wait unknown.  A Put's
+   * waiting is a reason only in hybrid mode, with the ring full */
+  if (!mb && !gw && !C->wg.ar) {
+    C->wg.ar = 1;
+    pthread_cond_broadcast(&C->v);
+  }
+  if (!mb && !pw && !C->g && C->rn > C->s && !C->wp.ar) {
+    C->wp.ar = 1;
+    pthread_cond_broadcast(&C->v);
+  }
+  if (GETS(C) && C->g) {
+    pthread_mutex_unlock(&C->m);
+    C->w(C->x);                     /* is any Get to come: nc */
+    pthread_mutex_lock(&C->m);
+  }
   if (C->fl) {
     l = C->fl;
     if (mb)
@@ -995,19 +989,19 @@ cbPropose(
     rm = 1;                         /* always one of each process's: none can keep the others' out */
   f = pw ? PUTS : 0;
   wa = 0;
+  nt = 0;
   if (C->g) {
     if (C->th == C->me && !C->cl) {
       n = C->cu && C->tk - C->tb < C->tw; /* there is one to get */
       k = C->tk && C->tk - C->tb >= C->tw && gw && C->qn > C->tw; /* a larger share would have been gotten */
-      /* others wait: done once nothing is left to get, or nobody here
-       * waits to, or one said to wait has not come */
-      if (C->sh || ((ot || C->bn) && (n ? (C->tk && !gw) || C->pa >= C->ch : C->tk || !gw || C->bn))) {
+      /* others wait: done once nothing is left to get, or no Get here
+       * is to come, or one said to wait has not come */
+      if (C->sh || ((ot || C->bn) && (n ? (C->tk && C->nc) || C->pa >= C->ch : C->tk || !gw || C->bn))) {
         if (!mb) {
           l = 1;
           goto exit;
         }
-        if (n && !C->tk && C->ch < 1U << 8)
-          C->ch *= 2;               /* a Get may be on its way, for how long is not known: wait longer next */
+        nt = n && !C->tk;
         if (n && C->gs)
           --C->gs;
         else if (k && C->gs < C->mx)
@@ -1025,15 +1019,19 @@ cbPropose(
     }
     if (C->cl) {
       if (C->t & chanSsCanGet) {
-        C->dr = 0;
         pthread_mutex_unlock(&C->m);
-        chanOp(-1, C->c, &C->mv, chanOpGet);
+        C->w(C->x);                 /* no Get can come after this */
+        if (nt && chanOp(-1, C->c, 0, chanOpPut) == chanOsPut)
+          nt = 2;
         pthread_mutex_lock(&C->m);
       }
-      if (!(C->t & chanSsCanGet))
-        f |= FINAL;
+      /* a Get may be on its way, for how long is not known: wait longer next.
+       * But one that waits and was not to come is a chanAll's, for another Channel */
+      if (nt && !(nt == 2 && C->nc) && !C->tk && C->ch < 1U << 8)
+        C->ch *= 2;
+      f |= FINAL;
     }
-    if (gw && !C->sh && !wa && !C->e[C->me].q && (C->th != C->me || C->cl) && (!C->cl || f & FINAL))
+    if (gw && !C->sh && !wa && !C->e[C->me].q && (C->th != C->me || C->cl))
       wa = C->gs + 1;
     if (f & FINAL || wa || (C->th == C->me && C->tk != C->tb)
      || (C->e[C->me].q && C->qn + C->bn)) /* missed when they were given, or another has them: be heard, and hear */
@@ -1058,7 +1056,7 @@ cbPropose(
       if (C->e[C->me].q) {
         f |= LEAVES;
         l = 1;
-      } else if (!C->sh && C->lg)
+      } else if (!C->sh && C->lg && !C->ra[C->rh])
         l = 1;
     }
   }
@@ -1085,7 +1083,7 @@ cbPropose(
       else if (C->sh)
         l |= d || rm;
       else if (C->t & chanSsCanGet)
-        l |= C->ra[C->rh] ? hd != 0 : d || /* a woken Get's too: till the next delivery */
+        l |= C->ra[C->rh] ? hd != 0 : d ||
           (C->rn > C->s && !C->lg && !C->e[C->me].q && rm);
     }
     goto exit;
@@ -1116,10 +1114,7 @@ cbPropose(
         if (++C->rh == C->rm)
           C->rh = 0;
         --C->rn;
-        C->pm = 1;
       } else {
-        if (!C->sh && C->rn <= C->wk)
-          break;
         if (C->sh ? n >= d + rm : C->ra[C->rh] ? n >= hd
          : n >= d && (C->rn <= C->s || C->lg || C->e[C->me].q || n >= d + rm)) {
           lf = !C->ra[C->rh];
@@ -1135,12 +1130,10 @@ cbPropose(
             C->rh = 0;
           --C->rn;
         } else {
-          C->dr = 1;
           C->mv = 0;
           pthread_mutex_unlock(&C->m);
           s = chanOp(-1, C->c, &C->mv, chanOpGet);
           pthread_mutex_lock(&C->m);
-          C->dr = 0;
           if (s != chanOsGet) {
             C->f(i);
             break;                  /* a Get here is ahead */
@@ -1183,7 +1176,6 @@ cbPropose(
     } else if (pw) {
       if (C->s < C->mx)
         ++C->s;
-      C->pm = 1;
     } else if (C->g && C->s)
       --C->s;
   }
@@ -1230,33 +1222,46 @@ chanStrBlbAcFLSOgo(
  ,struct ac *ac
 ){
   const struct acPar *p;
+  struct peer *e;
+  struct wtr *w;
   pthread_t t;
 
   if (!c || !h || !ac || !(p = acPar(ac)) || p->msgMax <= HDR)
     return (0);
+  if (!(e = C->a(0, p->n * sizeof (*e))))
+    return (0);
+  memset(e, 0, p->n * sizeof (*e));
+  pthread_mutex_lock(&C->m);        /* the Channel may be in use */
   C->n = C->th = p->n;
   C->tt = p->t;
   C->me = p->self;
   C->mm = p->msgMax;
-  if (!(C->fb = C->a(0, C->mm)) || !(C->e = C->a(0, C->n * sizeof (*C->e))))
-    return (0);
-  memset(C->e, 0, C->n * sizeof (*C->e));
+  C->e = e;
   C->ac = ac;
   C->c = h;
   C->kd = 1;                        /* none until chanStrBlbAcFLSOdo is first called */
+  C->fb = C->a(0, C->mm);
+  pthread_mutex_unlock(&C->m);
+  if (!C->fb)
+    return (0);
   chanOpen(h);
   if (pthread_create(&t, 0, shutter, c)) {
     chanClose(h);
     return (0);
   }
   pthread_detach(t);
-  chanOpen(h);
-  if (pthread_create(&t, 0, waiter, c)) {
-    chanShut(h);                    /* the other leaves */
-    chanClose(h);
-    return (0);
+  C->wg.c = C->wp.c = c;
+  C->wg.o = chanOpPut;
+  C->wp.o = chanOpGet;
+  for (w = &C->wg; w; w = w == &C->wg ? &C->wp : 0) {
+    chanOpen(h);
+    if (pthread_create(&t, 0, waiter, w)) {
+      chanShut(h);                  /* the others leave */
+      chanClose(h);
+      return (0);
+    }
+    pthread_detach(t);
   }
-  pthread_detach(t);
   return (1);
 }
 
@@ -1265,54 +1270,28 @@ chanStrBlbAcFLSOdo(
   void *c
 ){
   chanOs_t s;
-  unsigned int g;
-  unsigned int p;
   unsigned int r;
-  int w;
-  int x;                            /* no more Puts */
+  int x;
 
   r = 0;
-  w = chanOp(-1, C->c, 0, chanOpGet) == chanOsGet;
+  s = chanOp(-1, C->c, 0, chanOpSht);
   pthread_mutex_lock(&C->m);
   C->kd = 0;
-  if (C->st) {
+  if (s == chanOsSht || C->st) {
     C->sh = 1;
-    pthread_cond_signal(&C->v);
+    pthread_cond_broadcast(&C->v);
+  }
+  if (C->st) {
     pthread_mutex_unlock(&C->m);
     chanShut(C->c);
     return (chanStrBlbAcFLSOstop);
   }
-  g = !C->sh && GETS(C) && !(C->t & chanSsCanGet);
-  p = !C->sh && PUTSOK(C) && (!(C->t & chanSsCanPut) || (C->pm && w && C->t & chanSsCanGet));
-  x = !C->sh && C->nd && C->t & chanSsCanPut;
-  s = chanOsNop;
-  if (g || p || x) {
-    if (C->t == NEITHER) {
-      C->t = (chanSs_t)((g ? chanSsCanGet : 0) | (p ? chanSsCanPut : 0));
-      g = C->t;
-      pthread_mutex_unlock(&C->m);
-      if (C->w(C->x, (chanSs_t)g)) {
-        s = chanOsSht;
-        pthread_mutex_lock(&C->m);
-        C->t = NEITHER;             /* the Channel did not take it */
-        pthread_mutex_unlock(&C->m);
-      }
-    } else {
-      C->dr = 0;
-      pthread_mutex_unlock(&C->m);
-      s = chanOp(-1, C->c, &C->mv, g || x ? chanOpPut : chanOpGet);
-    }
-  } else
-    pthread_mutex_unlock(&C->m);
-  if (s != chanOsSht)
-    s = chanOp(-1, C->c, 0, chanOpPut);
+  x = STATE(C);
+  x = C->t != (x ? (chanSs_t)x : chanSsNone);
+  pthread_mutex_unlock(&C->m);
+  if (x)
+    C->w(C->x);
   pthread_mutex_lock(&C->m);
-  if (s == chanOsSht)
-    C->sh = 1;
-  if (C->sh || (s != chanOsPut && !C->ar)) {
-    C->ar = 1;
-    pthread_cond_signal(&C->v);
-  }
   /* the end: Gets still have what the Store has for them, so that is opened first */
   if (C->ed && (C->sh || !GETS(C) || C->t & chanSsCanGet)) {
     r |= chanStrBlbAcFLSOend;
@@ -1327,7 +1306,9 @@ chanStrBlbAcFLSOdo(
    * acWork that folds it: to go round until then takes the processor from the
    * others */
   if (!C->av && cbPropose(c, 0, 0) && !acAvailable(C->ac)) {
+    pthread_mutex_lock(&C->m);      /* others read what is beside it */
     C->av = 1;
+    pthread_mutex_unlock(&C->m);
     r |= chanStrBlbAcFLSOwork;
   }
   return (r);
@@ -1338,7 +1319,7 @@ chanStrBlbAcFLSOa(
   void *(*a)(void *, unsigned long)
  ,void (*f)(void *)
  ,void (*u)(void *)
- ,int (*w)(void *, chanSs_t)
+ ,void (*w)(void *)
  ,void *x
  ,chanSd_t *d
  ,chanSi_t *i

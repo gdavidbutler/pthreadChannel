@@ -4,7 +4,7 @@
  *
  * All single threaded and deterministic, so it is safe in make check.
  * The concurrent properties (waiter order, the opportunistic completion)
- * are covered by chanAll.pml -DTEST_FAIRNESS, not here.
+ * are covered by chanSem.pml, chanWake.pml and chanCheck, not here.
  */
 
 /* Generated with Claude Code (https://claude.ai/code) */

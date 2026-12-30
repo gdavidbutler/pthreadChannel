@@ -104,6 +104,8 @@ A Channel is an anonymous, pthread coordinating, [Store](#Store) of pointer (voi
 * Pthreads are serviced fairly, avoiding thundering herd:
   * Waiters queue in order; when an item is available, only the next waiter is woken, not all of them.
   * A new arrival goes to the end of the line if others are already waiting.
+  * Monitors wait for a state, not for an item, so when it comes all of them are woken.
+  * A chanAll waits in line but holds nobody up. Nothing orders the Channels in an array, so two chanAlls that made each other wait could deadlock. The price is that a chanAll can be passed for as long as others keep its Channels from being ready together.
 
   However, when both Puts and Gets are waiting, an arriving thread completes opportunistically:
   * If Gets are waiting and Puts are also waiting, a new Get takes an item immediately (a waiting Put is about to fill the Store anyway).
@@ -161,7 +163,9 @@ Find the API in chan.h.
 
 By default, a Channel can hold a single item. A Put into an empty Channel succeeds immediately; the putter only blocks when attempting a second Put before a Get drains the first. This minimizes latency when producer and consumer rates are balanced.
 
-When rates differ, a larger buffer reduces context switching. The producer can run ahead without blocking on every item. Store callbacks execute within the Put/Get caller's context, providing buffer semantics without a buffer thread (see [CSP Heritage](#csp-heritage)).
+When rates differ, a larger buffer reduces context switching. The producer can run ahead without blocking on every item. Store callbacks execute within the Put/Get caller's context, providing buffer semantics without a buffer thread (see [CSP Heritage](#csp-heritage)). They run with the Channel locked, so a Store operation uses no Channel: it would wait where nobody can reach it. A Store that needs one gives that work to a thread of its own.
+
+A Channel goes by the state its Store returned from the last operation: whether there is an item to get, and room to put one. That is enough for a Store that changes only by its operations. One that something else changes too (another process, say) has a wake function to call when that happens. It says nothing of what changed: the Channel, locked, asks the Store for its state, as it stands then. A state handed over instead could be old by the time it arrived, an item in it already gotten.
 
 ```
   Default (single item):        With FIFO Store:
@@ -217,12 +221,16 @@ That has a cost, and it is latency: an item that crosses takes rounds of message
 
 Both have a bounded Store's **backpressure**, and it reaches across: with no Get anywhere to take the items, Puts block everywhere. The rings start with room for one item, as latency is what is dear here, and grow only while there is pressure to.
 
-Two things differ from a Store in one process, and both come from not telling slow from gone:
+Demand stays local. A thread that monitors for a waiting Get, to Put only then, sees those of its own process: another's are known only as the chain delivers them, and by then may be gone. So [lazy evaluation](#channel) works within a process and not across.
+
+Two more things differ from a Store in one process, and both come from not telling slow from gone:
 
 * **An item can go with its process.** One that was given to a process is not given to another when that process is not heard from: it may have been gotten there, and gotten twice is worse here than not at all.
 * **The end takes more than one.** `chanShut` in one process does not end the others' work, as any t of them may be the faulty ones. More than t must ask, and then the end comes when nothing is left to Get. A process the others had to end without keeps what it had not yet sent.
 
 Items are `chanBlb_t`, not any pointer, since a pointer means nothing in another process.
+
+What it takes for more than a Store to cross is under [One shape, me and them](#one-shape-me-and-them).
 
 Find the API in Str/chanStrBlbAcFLSO.h. (See [chanStrBlbAcFLSO](#Examples).)
 
@@ -242,7 +250,9 @@ Every agent has three parts:
 
 See `conS` / `multS` / `addS` in [squint](#Examples). Reading any one shows the pattern.
 
-The library defends against `pthread_cancel` with `pthread_cleanup_push` because it cannot know its callers' cancellation policy. Application code that controls its own policy -- squint never cancels; a process-monitored daemon exits on uncorrectable error rather than cancelling threads -- can omit `pthread_cleanup_push` and place chanShut/chanClose/free at the exit label directly. The rule is `pthread_cancel` reachability, not taste.
+A thread cancelled while it waits on a Channel strands nobody: chan.c pushes a handler of its own around that wait, which takes the thread out of every line it is in and passes on a wake it was given. That needs nothing of the caller, but for one thing: cancellation must stay deferred, as every thread starts, since an asynchronous one could end a thread that holds a Channel's lock. What the application holds is still the application's: where `pthread_cancel` can reach an agent, `pthread_cleanup_push` what frees its items and does its chanShut and chanClose. Application code that controls its own policy -- squint never cancels; a process-monitored daemon exits on uncorrectable error rather than cancelling threads -- can omit it and place chanShut/chanClose/free at the exit label directly. The rule is `pthread_cancel` reachability, not taste.
+
+This relies on what POSIX says of a cancelled `pthread_cond_wait`, and Linux keeps to it. macOS has a bug there: rarely, a cancel that races a signal leaves the thread asleep for good, in a program without Channels too. Nothing here works around that.
 
 #### Shutdown is a cascade
 
@@ -266,6 +276,67 @@ Reaching for any of these means the Channel model is not being used as intended:
 * **Mutexes, condition variables, semaphores, atomic flags.** Channels encapsulate all synchronization. If a design requires explicit synchronization, the agent decomposition is wrong.
 
 Find this discipline applied throughout `example/`. squint.c is the canonical case.
+
+### One shape, me and them
+
+[chanStrBlbAcFLSO](#chanstrblbacflso----one-store-many-processes) changes the wiring and not the agents. That is worth having for more than a Store, and it does not come by itself: a topology has to be carved so that what works among threads still works when some of them are in other processes, or on other hosts.
+
+What differs first is where order comes from. Threads have a lock to meet at. Whoever holds it will let it go, so an order is there to be **observed**, and nothing has to be agreed. That is why chanAll can be all or none, and why an [agreementChain](https://github.com/gdavidbutler/agreementChain) inside one process would add nothing. Processes have no such place. One that is slow and one that is gone look the same, so order has to be **produced**, by all of them, and none may be waited on by name. That is why chanAll does not reach across. The lock is synchronous, the chain is asynchronous, and they do the same job:
+
+| In a process | Across processes |
+|---|---|
+| the locks chanAll holds at once | a position, the link being agreed |
+| chanAll commits | the link |
+| one agent Puts a copy to each of n Channels | each of the n is given the same message |
+| the Channel an item came from | the seat that said it |
+| the k-th item of a stream | the k-th in the chain's order, or of one seat's in it |
+| the launcher | the operator who deals the seats |
+| a reference to a Channel | the secret a pair of seats is dealt |
+
+What differs next is what a false answer means. Take computation that must be right though some of what computes it is not: a core that fails, memory with no error correction, a host that has been taken over. The way to know is to have the work done more than once and compare. Who is being compared is the whole of it:
+
+* **A thread is me.** Its memory is my memory, and my process has one voice whichever thread is behind it. If a thread is false then I am, and nothing in me can say how far it went, since whatever would say so is in the same memory. But I can do to myself what I can do to no one else, which is stop.
+* **A seat is them.** I cannot reach into another process, see why it was wrong, or tell its silence from slowness. All I can do is count what they say, believe what more than t of them say alike, and go on.
+
+So inside, the shape is to **notice**:
+
+````
+         +--> worker --+
+  in ----+             +---- alike? ----> out, or abort()
+         +--> worker --+
+````
+
+This is the shape of squint's `mulS_`: Get, Put copies to sub-agents, Get what they make of them, combine, Put. Every part is needed, as there. A part that is slow makes me slow, one that hangs makes me silent, and none is written off. There is no majority to find, because no answer is wanted from a process that disagrees with itself. So t + 1 workers are enough to notice t false ones, and two notice one.
+
+And across, the shape is to **count**:
+
+````
+  in --> chain --> me, as above --> chain --> count --> out      (in each process)
+````
+
+`count` Gets from a Channel for each process and Puts an answer once more than t are alike. There is one in each process, every correct one deciding alike, and whoever is to believe an answer reads the one in its own. What joins these agents to the chain is the thread that runs the process's seat. It Gets what its own process answers and proposes it, again if a link leaves it out, and it Puts each message the chain delivers to the Channel it belongs on, by the seat that said it. That Put never blocks: a speaker whose Channel is full has lost its place and is not heard again, or one that answers far ahead would stop all the others.
+
+The two fit together at `abort()`. It turns a voice that may be false into silence, and silence is what the others already carry, as one of t. It does not let n > 3t be any less: I may have answered falsely before I noticed, or have two workers wrong alike and never notice. Then it is for them to count me out.
+
+For the wiring to be the same in both:
+
+* **A copy each, never a shared pointer.** With one item shared, one bad bit is every worker's, and they are wrong alike. Across processes a pointer means nothing anyway.
+* **A Channel for each speaker.** A Channel is anonymous, so on a shared one a faulty speaker could answer twice and be counted twice. This is also why `count` is an agent and not a Store: a Store cannot know who Put.
+* **An answer's name is its place in the stream.** The k-th out answers the k-th in, as in squint, with no request number and no response Channel, which could not cross. So every item is answered once, in order.
+* **The same items give the same answer.** A worker can keep state, since all are given one order. It cannot use a clock, a random number or anything else that is not the same for all.
+
+And two that are only for them:
+
+* **Different is false. Silent is not.** `count` waits for no one in particular, never with chanAll: it goes on at t + 1 alike, and a late answer is compared when it comes, for as far back as `count` keeps what it settled.
+* **One's shut is that one's.** In squint, and in me, any Channel shut ends the whole. Among them it ends one, and the whole ends when more than t have.
+
+A process that is gone is not replaced in the chain it was in. There is one fewer to lose, and the chain goes on. To have t to lose again, end it and deal the next, at the first one lost, without waiting for another: past t, nothing more is agreed. The state goes across as an item. The last answer to a stream is the state it left, and `count` settles it like any other. Each process that has it proposes it in the next chain, and what more than t propose alike is the first item there, so a process that comes back with nothing is not given one voice's word for it. (A state too large to be an item can go beside a hash that is one.) New secrets keep the old chain's voices out of the new.
+
+Whether to stop is the application's call. With only the one process, to stop is for everything to stop. The other choice is to outvote itself: a `count` and 2t + 1 workers in the process, enough that t + 1 true ones are left to be alike (n > 3t is what the chain needs, not `count`), and when one is lost, a new stream to new workers on new Channels, where a worker of the old one has nowhere to Put. That carries it past a wrong answer, a flipped bit say, by trusting that whatever was wrong touched nothing else, `count` among it. It is worth having. It is not Byzantine fault tolerance. What copies the items to the workers then has to go on without one that takes nothing, and has to be patient first: one that is only behind is correct, and to write it off is to have one fewer to lose.
+
+None of this can tell when more than t are false alike, and one fault in a program is in every copy of it, here and there. What is Put to `in` is still the word of whoever Put it: all are given the same item, not a true one.
+
+No example here does this yet. It was tried to find out whether the shape holds. A process of two workers, one lying or answering twice, stopped itself with no wrong answer given; with both lying alike it did not notice. As one of four seats, all in one process on agreementChain's `acfake`, which stands in for a chain and is not one, it was carried by the others each way, with its seat freed where `abort()` would be, and where it was not one the items came from. One process outvoting itself was right with up to t of its workers lying, answering twice, hanging or shut, and wrong or without an answer with more than t lying. The same `count` was in both.
 
 ### Blob
 
@@ -404,16 +475,15 @@ Connects two chanBlbs back-to-back, with Channels reversed.
 
 [SPIN](http://spinroot.com/) is a model checker for concurrent systems: it explores every interleaving of a model, where a test sees only the ones that happen. What it verifies is the model. The models here are written by hand from the code, so a pass says nothing about what a model leaves out.
 
-This is not a small caution. The waits in `chan.c` had three lost wakes while every model passed, because each simplified the wait in some way: a wake went to all the waiters, or a thread's places in the queues ended with its wait, or a wait that expired met no wake. `chanWake.pml` models the wait as the code has it, and fails with any one of the three put back. Two more things are outside all of them: whether the system runs the thread that holds a lock (one processor and a yield can starve it), and whether the C does what the model says. Those are for tests, on slow single processor hosts too, and for the [sanitizers](#runtime-verification).
+This is not a small caution. The waits in `chan.c` once had lost wakes while every model of them passed, because each simplified the wait in some way. So what a Channel means is a model of its own, `chanSem.pml`, with no lock, signal or wake in it, small enough to be judged by reading. `chanWake.pml` adds who is woken and when, and must come to the same. What neither can say, whether the C does what the model does, is for [chanCheck](#running-the-code-through-every-order), which runs `chan.c` itself. And what no exploring can say, how a system treats its threads, is for tests, on slow single processor hosts too, and for the [sanitizers](#runtime-verification).
 
 Each model checks one aspect:
 
 | Model | Purpose | Key Properties Verified |
 |-------|---------|------------------------|
 | `chan.pml` | General Channel operations | Safety, conservation, deadlock freedom |
-| `chanOne.pml` | Select-style first-available | First-match semantics, exactly-one completion, blocking wait/wake |
-| `chanAll.pml` | Atomic multi-Channel operations | All-or-nothing atomicity, lock ladder correctness, blocking wait/wake |
-| `chanWake.pml` | Who a wake goes to, with the waiter queues as they are | No thread sleeps over an item it waits for |
+| `chanSem.pml` | What a Channel means: lines, turns, monitors, shut, one of many and all of many | A thread that can go goes, all-or-none, conservation |
+| `chanWake.pml` | The same, by threads that sleep until woken | No wake is missing, also when a thread expires or is cancelled |
 | `chanStrFIFO.pml` | FIFO Store | FIFO ordering, conservation, capacity bounds |
 | `chanStrFLSO.pml` | Self-tuning FIFO Store | FIFO ordering, size bounds, adaptation safety |
 | `chanBlb.pml` | chanBlb bridge coordination | Shutdown ordering, finalClose timing, message conservation |
@@ -427,53 +497,38 @@ Requires SPIN (`spin` command) and a C compiler. Basic verification:
 spin -a chan.pml
 cc -DSAFETY -o pan pan.c
 
-# Run the default safety check (no unreachable states, no assertion failures)
-./pan
+# Check for a thread left waiting, and for assertion failures
+cc -DSAFETY -DNOCLAIM -o pann pan.c
+./pann
 
 # Check a named property
 ./pan -N conservation
 
 # For liveness properties (with fairness), build without -DSAFETY
-cc -o pan pan.c
+cc -DNFAIR=3 -o pan pan.c
 ./pan -a -f -N progress
 ```
 
 Claim names differ per model -- `grep '^ltl' *.pml` lists them. Naming a
 claim a model does not define fails with `cannot find claim`.
 
-Run `./pan` with no `-N` at least once per model. Selecting a claim disables
-invalid-end-state checking (`pan` says so: `invalid end states - (disabled by
-never claim)`), and that check is what catches a thread left blocked at the
-end of a run. A model can pass every named property and still wedge.
+Run each model without a claim (`-DNOCLAIM`) at least once. Checking a claim
+disables invalid-end-state checking (`pan` says so: `invalid end states -
+(disabled by never claim)`), and that check is what catches a thread left
+blocked at the end of a run. A model can pass every named property and still
+wedge. Leaving out `-N` is not enough: where a model has claims, `pan` then
+checks the first.
 
 Each model supports test scenario selection via preprocessor defines:
 
 ```bash
-# chanOne.pml scenarios
-spin -a chanOne.pml                       # default: first-match test
-spin -DTEST_COMPETE -a chanOne.pml        # competing threads
-spin -DTEST_LADDER -a chanOne.pml         # two callers, identical operations
-spin -DTEST_BLOCKING -a chanOne.pml       # callers that must wait, then supplied
-spin -DTEST_BLOCKING_SHUT -a chanOne.pml  # ... shut instead of supplied
-
-# chanAll.pml scenarios
-spin -a chanAll.pml                      # default: competing threads, nothing waits
-spin -DTEST_BLOCKING -a chanAll.pml      # a chanAll that must wait (nsTimeout == 0)
-spin -DTEST_BLOCKING_TIMED -a chanAll.pml # ... whose wait may expire (nsTimeout > 0)
-spin -DTEST_FAIRNESS -a chanAll.pml      # arrival order and its escape
-
-# chanWake.pml scenarios
-spin -a chanWake.pml                     # a place left behind where another waits
-spin -DTEST_AGAIN -a chanWake.pml        # ... and its thread waits there again
-spin -DTEST_EXPIRE -a chanWake.pml       # a wake as a wait expires
-spin -DTEST_EXPIRE_ALL -a chanWake.pml   # a chanAll that expires ahead of a Get
+# chanSem.pml and chanWake.pml scenes, 1 to 16: chanScene.h
+spin -DS=1 -a chanSem.pml
+spin -DS=1 -a chanWake.pml            # nobody leaves
+spin -DS=1 -DQUIT=0 -a chanWake.pml   # thread 0 (to 3) expires or is cancelled
 ```
 
-The default `chanAll.pml` scenario resolves every operation in a single
-pass, which is the `nsTimeout < 0` shape. The two blocking scenarios add
-what that cannot reach: a Channel array that cannot be satisfied yet, so
-the caller registers as a waiter on every Channel, releases the lock
-ladder, waits, and scans again from scratch when woken.
+These two are run with `./pan -E -m400000`. There a thread may rightly wait for ever, so a state in which nothing moves is no fault by itself, and each asserts at rest what must be so.
 
 #### Verification Results
 
@@ -481,7 +536,7 @@ ladder, waits, and scans again from scratch when woken.
 
 | Property | Scenario | Result | Description |
 |----------|----------|--------|-------------|
-| safety (default run, no `-N`) | all | PASSED | No deadlock, no assertion failure |
+| safety (`-DNOCLAIM`) | default, shut | PASSED | No deadlock, no assertion failure |
 | `conservation` | all | PASSED | A Get requires a prior Put |
 | `progress` | default | PASSED | Every operation the workers set out to do completes |
 | `termination` | default | PASSED | Both workers finish (with fairness) |
@@ -495,90 +550,29 @@ spin -DTEST_ALL -a chan.pml      # a producer and one chan_all call
 spin -DTEST_SHUT -a chan.pml     # producer, consumer and shutter
 ```
 
-`TEST_SHUT` is the only scenario in which a Channel is ever shut, so it is
-what covers the shutdown branches.
+`TEST_SHUT` is the only one of these in which a Channel is ever shut, so it is
+what covers the shutdown branches. `TEST_ONE` and `TEST_ALL` stop at an invalid
+end state without a claim, as they should: the one call returns, and the
+producer is left Putting to a full Channel with no one to Get.
 
-**chanOne.pml** - Select-style operations (503-2,951 states, 45,457-94,251 blocking):
+**chanSem.pml** - What a Channel means (151-9,491 states across 16 scenes) and
+**chanWake.pml** - who is woken (125-184,138 states, each scene with nobody and with each of four threads leaving):
 
-| Property | Scenario | Result | Description |
-|----------|----------|--------|-------------|
-| `exactly_one` | all | PASSED | Each chanOne completes 0 or 1 operations |
-| `first_match` | all | PASSED | Returns first completable operation in array order |
-| `first_match_ch2` | default | PASSED | Reaching the third entry means neither earlier one was ready |
-| `progress` | default, compete | PASSED | Both threads complete (with fairness) |
-| `ladder_both_done` | ladder | PASSED | Two callers complete at most one operation each |
-| `ladder_progress` | ladder | PASSED | No deadlock from lock ladder |
-| `blocked_progress` | blocking | PASSED | A waiting caller is woken and resolves (with fairness) |
-| `blocked_never_times_out` | blocking | PASSED | An indefinite wait reports no timeout |
-| `blocked_exactly_one` | blocking | PASSED | Waking decides nothing by itself |
-| `shut_wakes_blocked` | blocking-shut | PASSED | Shutting a Channel releases a blocked Get, which reports Sht |
+| At rest | Description |
+|---------|-------------|
+| no thread that can go is waiting | Whoever is ahead of it: a turn that never comes is a fault too |
+| the threads a scene names are done | What the scene is about, such as two chanAlls that name the same Channels in opposite order |
 
-The blocking properties are checked by mutation: moving waiter registration
-after the lock ladder is released breaks `blocked_progress` (the missed
-wakeup), dropping Get-on-shutdown leaves a blocked Get waiting forever on a
-shut Channel, and completing two operations in one call breaks
-`exactly_one`.
+Always: a Get finds an item, a Put finds room, and items put are items gotten or still there.
 
-Worth knowing when reading these: `TEST_LADDER` does **not** exercise the
-lock ladder. Both of its callers resolve on the fast path, which takes one
-lock at a time; the ladder is reached only when nothing is satisfiable. The
-blocking scenarios are what cover it, with two callers inside the ladder at
-once retrying on trylock failure.
+Each of these takes away a rule, and a scene then fails:
 
-**chanAll.pml** - Atomic multi-Channel operations (489-495 states default, 1,286-1,292 blocking, 2,561-2,613 timed):
-
-| Property | Scenario | Result | Description |
-|----------|----------|--------|-------------|
-| `atomicity` | all | PASSED | A status claims a completed Get or Put only on a committed transaction, and a commit claims every operation asked for |
-| `completion` | default | PASSED | Both threads eventually complete (with fairness) |
-| `state_consistency` | default | PASSED | Channel states remain consistent |
-| `blocked_completes` | blocking | PASSED | A waiting chanAll is eventually woken and finishes (with fairness) |
-| `blocked_commits_all` | blocking | PASSED | Waiting never weakens all-or-none |
-| `no_commit_on_partial_wake` | blocking | PASSED | One satisfiable Channel is never enough to commit |
-| `timed_expiry_takes_nothing` | timed | PASSED | An expired wait performed nothing |
-
-The blocking properties are checked by mutation rather than asserted: moving
-waiter registration after the lock ladder is released breaks
-`blocked_completes` (the missed wakeup), and committing on the strength of a
-wake without scanning again breaks `no_commit_on_partial_wake`. The second
-mutant passes `atomicity` and `blocked_commits_all` -- its statuses look
-entirely consistent -- which is why the model counts the Puts that actually
-landed rather than trusting the reported result.
-
-`TEST_FAIRNESS` models the waiter queues properly -- ordered, and woken one
-at a time from the front rather than broadcast -- which is what makes the
-opportunistic completion above reachable. Two results fall out of it:
-
-* Removing the opportunistic completion entirely leaves the Channel live.
-  It is a throughput optimization, as described above, not a correctness
-  requirement.
-* What *is* load-bearing is that the arrival-order test is **not** re-applied
-  after a thread is woken. A woken thread takes the item on Store state
-  alone. Re-applying the test there deadlocks the Channel: the woken thread
-  queues behind waiters that were not woken, and the item it was handed is
-  never taken. Mutating that one condition is the difference between all
-  waiters completing and none of them completing.
-
-The other blocking scenarios still wake as a set, so they say nothing about
-arrival order; only `TEST_FAIRNESS` does.
-
-**chanWake.pml** - Who a wake goes to (188-2,034 states across scenarios):
-
-Its one property is an assertion, so it is checked by the default run (no
-`-N`): when nothing can move, no thread sleeps over an item it waits for. It
-PASSED in every scenario. Each of these defines takes away what `chan.c` does
-for one of them, and that one then fails:
-
-| Define | Fails | What is taken away |
-|--------|-------|--------------------|
-| `MUTANT_STALE` | default | A wake passes over a thread that no longer waits for this Channel, to the next |
-| `MUTANT_EXPIRE` | `TEST_EXPIRE` | An expired wait first looks for a signal that came meanwhile |
-| `MUTANT_EXPIRE_ALL` | `TEST_EXPIRE_ALL` | An expired `chanAll` wakes those that waited behind it |
-
-The trace of a failure is the lost wake, step by step
-(`spin -DMUTANT_STALE -t -p chanWake.pml`, after `./pan` has failed). It was
-written after those faults were found by other means: it shows what a model has
-to have in it to find them, not that a model did.
+| Define | Model | Scene | What is taken away |
+|--------|-------|-------|--------------------|
+| `MUTANT_HOLD` | `chanSem.pml` | 9 | A chanAll in line holds nobody up: two that cross would wait for each other |
+| `MUTANT_SHUT` | both | 5 | A shut is told to all it is for |
+| `MUTANT_LEAVE` | `chanWake.pml` | 1, `-DQUIT=0` | A thread that leaves passes on the wake it was given |
+| `MUTANT_PASS` | `chanWake.pml` | 14 | A wake passes over a chanAll that has looked and could not go |
 
 **chanStrFIFO.pml** - Fixed-size FIFO Store (1,226-1,250 states):
 
@@ -630,7 +624,22 @@ receiver never counts more than the sender sent. Neither asserts that
 everything sent is eventually received, which a shutdown may legitimately
 cut short.
 
-Within what they model, the models verify that the lock ladder pattern (acquire locks in ascending order, retry on trylock failure) prevents deadlocks, that chanAll's all-or-nothing semantics hold under concurrent interference, that the Store implementations maintain FIFO ordering and data integrity, and that chanBlb properly coordinates shutdown and cleanup across egress/ingress threads.
+Within what they model, the models verify that chanAll's all-or-nothing semantics hold under concurrent interference, that no thread sleeps though it can go, that the Store implementations maintain FIFO ordering and data integrity, and that chanBlb properly coordinates shutdown and cleanup across egress/ingress threads. That the lock ladder (wait for a lock only while holding none, try the others, start over with the one refused) does not deadlock is not in them. That is for the code itself, next.
+
+#### Running the Code Through Every Order
+
+A model leaves out what its author did not think of. `test/chanCheck` leaves the model out: it compiles `chan.c`, as it is, against a `pthread.h` of its own, and from each state lets every thread that can go on do so, at each lock, trylock, unlock, sleep, wake, timeout and allocation. So it meets the orders no test would, and an end that is wrong comes with the steps that led there.
+
+```bash
+make chanCheck
+./chanCheck -l400000 < test/chanCheck/scenes.txt         # give up a scenario at so many states
+./chanCheck -l400000 -x -c < test/chanCheck/scenes.txt   # and any one wait may be cancelled
+echo '0 0 | a:G0,G1 a:G1,G0 o:P0 o:P1' | ./chanCheck -v  # one of your own
+```
+
+It judges each end by what the threads asked for, not by what `chan.c` keeps: each that sleeps must be right to, no item may be lost, gotten twice or out of order, nobody may be passed by one who came later but where that is [meant](#channel), a Store must be told rightly who waits, and once all is shut every thread must end and all memory be free. On the way it finds deadlocks, states with no end, use of what is freed, and two threads that touch the same memory with nothing between them.
+
+What it does not show: a scenario is a few threads making a few calls, INCOMPLETE says nothing, and the system it stands in for is POSIX as written. It builds for x86-64 and arm64.
 
 #### Runtime Verification
 
@@ -639,7 +648,7 @@ The implementation passes runtime verification with sanitizers:
 ```bash
 # ThreadSanitizer - detects data races
 cc -fsanitize=thread -g -O1 -o squint example/squint.c chan.c -I. -lpthread
-./squint 10   # No warnings
+./squint 10   # No warnings (on Linux)
 
 # AddressSanitizer - detects memory errors
 cc -fsanitize=address -g -O1 -o squint example/squint.c chan.c -I. -lpthread
@@ -651,13 +660,11 @@ leaks --atExit -- ./squint 10
 
 #### Static Analysis
 
-Clang static analyzer reports no true positives:
+Clang static analyzer reports nothing:
 
 ```bash
 clang --analyze chan.c
 ```
-
-The analyzer reports potential NULL dereference warnings in the `WAKE` macro. These are **false positives** because the analyzer cannot prove the invariant that waiter queue flags accurately reflect queue contents (when the "not empty" flag is set, a valid waiter pointer exists).
 
 #### Implementation Invariants
 
@@ -665,19 +672,19 @@ The following invariants are maintained by the implementation:
 
 | Invariant | Description | Enforcement |
 |-----------|-------------|-------------|
-| **Lock ladder** | Locks acquired in ascending Channel address order | `chanAll`, `chanOne` retry on trylock failure |
+| **Lock ladder** | No thread waits for a Channel's lock while it holds another's | `chanAll`, `chanOne` try the others, and start over with the one that refused |
 | **Atomic all-or-none** | `chanAll` completes all operations or none | Single atomic section after lock acquisition |
 | **First-match** | `chanOne` returns first satisfiable operation | Sequential scan in array order |
-| **Waiter fairness** | Waiters serviced in arrival order | FIFO waiter queues per operation type |
-| **Queue/flag consistency** | Empty flags match queue state | Flag set when head==tail, cleared on enqueue |
+| **Waiter fairness** | Waiters serviced in arrival order, a `chanAll` holding nobody up | A line per operation type |
+| **No lost wake** | A thread that can go is awake | Every change to a Channel ends in `tell()`, under the same lock |
 | **Reference counting** | Channel deallocated when openCnt reaches 0 | `chanOpen`/`chanClose` balance |
-| **Shutdown semantics** | After `chanShut`: Put fails, Get drains | `chanSu` flag checked before operations |
+| **Shutdown semantics** | After `chanShut`: Put fails, Get drains | Checked before operations, under the lock |
 | **Store conservation** | Items neither created nor destroyed | Store callbacks maintain item count |
 | **FIFO ordering** | Items retrieved in order stored | Circular buffer with head/tail pointers |
 
 #### Informal Verification with squint
 
-Testing parallel code is as hard as writing it, bugs hide in rare interleavings. To validate this implementation the [squint](#Examples) example implements [McIlroy's "Squinting at Power Series"](https://swtch.com/~rsc/thread/squint.pdf), a deliberately pathological parallel algorithm. It spawns threads dynamically, uses demand Channels to prevent thread explosion, and performs atomic multi-Channel operations throughout. Execution order is completely unpredictable, varying with core count, load, and scheduler decisions. Yet after all the chaos (threads creating, exiting, Channels opening, shutting, closing) the program must produce the correct coefficients of the tangent power series. It does. This is evidence, not proof, that the lock ladder (acquire ascending, release descending) prevents deadlocks and that chanAll's all-or-nothing semantics hold under pressure: a run shows only the interleavings it met, and squint was correct all the while `chan.c` had the lost wakes [above](#formal-verification-with-spin).
+Testing parallel code is as hard as writing it, bugs hide in rare interleavings. To validate this implementation the [squint](#Examples) example implements [McIlroy's "Squinting at Power Series"](https://swtch.com/~rsc/thread/squint.pdf), a deliberately pathological parallel algorithm. It spawns threads dynamically, uses demand Channels to prevent thread explosion, and performs atomic multi-Channel operations throughout. Execution order is completely unpredictable, varying with core count, load, and scheduler decisions. Yet after all the chaos (threads creating, exiting, Channels opening, shutting, closing) the program must produce the correct coefficients of the tangent power series. It does. This is evidence, not proof, that the lock ladder prevents deadlocks and that chanAll's all-or-nothing semantics hold under pressure: a run shows only the interleavings it met, and squint was correct all the while `chan.c` had the faults [above](#formal-verification-with-spin).
 
 ### Building
 

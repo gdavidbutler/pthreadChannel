@@ -32,9 +32,7 @@
  * chanStrBlbAcFLSOhybrid
  *  Each process has an FLSO ring of its own and there is another in common.
  *  A Put is gotten in its own process where a Get is there for it, without
- *  the chain (one woken for it that has not come by the next delivery may find
- *  it gone to another process that waits).  Each ring is FIFO; the Channels
- *  together are not.
+ *  the chain.  Each ring is FIFO; the Channels together are not.
  *
  * chanStrBlbAcFLSOglobal
  *  Every item crosses the chain, and every Get, at whatever process, takes
@@ -57,9 +55,15 @@
  * its Gets, waiting or not, take them.  In global mode nothing is asked ahead: a
  * process whose Gets never wait is given nothing.
  *
- * A thread in chanAll for this Channel and another is, as on any Channel, first
- * where it came first, and those behind it wait till it can go on.  Here that
- * is more than this process: the turn, and the end, wait with them.
+ * A thread in chanAll for this Channel and another holds nobody up, as on any
+ * Channel: not those behind it, nor another process.  Where the other Channel is
+ * not ready, the item or the turn it asked for passes on, and it asks again.  So
+ * with such Gets, and no others, in two processes, an item goes between them and
+ * the chain does not go idle.
+ *
+ * A monitor for a Get (chanOpPut, with no value) is told of one that waits in its
+ * own process, and not of one in another.  So a Put made only on demand serves
+ * the Gets beside it: where the Gets are elsewhere, Put without asking.
  *
  * Every ring starts at size zero, room for one item, and adjusts between that
  * and max as chanStrFLSO does.
@@ -98,8 +102,8 @@
  *   until acWork says the chain is done
  *  acFree, and only then the loop's own chanClose: the seat is freed with the
  *   Channel, so the loop holds a reference (chanOpen) as any thread does
- * The Store calls acEnd: called by the application, the chain can end over
- * items in the common ring.  kick can be called until the Channel is freed.
+ * The Store calls acEnd, and the application does not: that could end the chain
+ * over items in the common ring.  kick can be called until the Channel is freed.
  */
 
 typedef enum chanStrBlbAcFLSOm {
@@ -111,8 +115,8 @@ chanSs_t
 chanStrBlbAcFLSOa(
   void *(*realloc)(void *, unsigned long)
  ,void (*free)(void *)
- ,void (*dequeue)(void *)       /* 0: free */
- ,int (*wake)(void *, chanSs_t)
+ ,void (*dequeue)(void *)       /* 0: free.  As kick: for an item too long */
+ ,void (*wake)(void *)
  ,void *wakeContext
  ,chanSd_t *deallocation
  ,chanSi_t *implementation
@@ -121,8 +125,8 @@ chanStrBlbAcFLSOa(
 /* chanStrBlbAcFLSOm_t mode */
 /* unsigned int max */
 /* unsigned int longest, octets */
-/* void (*kick)(void *) have the caller's loop call chanStrBlbAcFLSOdo: called
- *  with the Channel locked, it must not wait nor use the Channel */
+/* void (*kick)(void *) have the caller's loop call chanStrBlbAcFLSOdo: it may
+ *  be called with the Channel locked, so it must not wait nor use the Channel */
 /* void *kickContext */
 /* void **seat, for the calls below */
 );
@@ -134,9 +138,9 @@ chanStrBlbAcFLSOcb(
  ,struct acCb *callbacks
 );
 
-/* after acInit, before acGo: opens the Channel and starts two threads, that wait
- * for Gets and for its shutdown.  Return 0 on failure, the Channel to be shut
- * and closed */
+/* after acInit, before acGo: opens the Channel and starts three threads,
+ * that wait for Gets, for Puts and for its shutdown.  Return 0 on failure: then shut and close
+ * the Channel */
 int
 chanStrBlbAcFLSOgo(
   void *seat

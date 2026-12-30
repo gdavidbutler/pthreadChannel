@@ -1,312 +1,235 @@
 /*
- * Promela model of pthreadChannel chan.c - who a wake goes to
+ * Promela model of pthreadChannel chan.c
  * Copyright (C) 2026 G. David Butler <gdb@dbSystems.com>
  *
  * Generated with Claude Code (https://claude.ai/code)
  *
- * The other models take waiting as given: a wake reaches every waiter, a
- * waiter's place ends with its wait, a wait that expires meets no wake.
- * chan.c does none of that, and its lost wakes were all there.  Here:
- *   - each Channel has a queue of waiting Gets, and a wake takes its head only
- *   - a thread waiting on several Channels has a place in each, and one woken by
- *     one of them leaves its other places behind
- *   - a wait can expire, and a wake can come between the expiry and the thread
- *     having its lock again
+ * How a Channel gives what chanSem.pml says it means: the same, but a thread sleeps until it is woken.
  *
- * What must hold: when nothing can move, no thread sleeps over an item it waits
- * for.  It is an assertion, checked by the default run.
+ *  One rule, settle(), is run on a Channel whenever anything there has changed: tell() in chan.c.
+ *  An event wakes all it is for. An item, or room for one, wakes the next in line only.
+ *  A woken thread keeps its place until it has done what it came for, or leaves.
+ *  One that wakes, looks and can not go is passed over where it could have, till it looks again.
  *
- * Scenarios, selected at spin time:
- *   (default)          a chanOne of A or B, then a Get of C; a Get of B
- *   -DTEST_AGAIN       the same, but the Get after is of B, where the thread may
- *                      still have its place
- *   -DTEST_EXPIRE      two Gets of A, one that may expire, and one Put
- *   -DTEST_EXPIRE_ALL  a chanAll of A and B that may expire; behind it a Get
- *                      of A, which has an item
+ * Checked as chanSem.pml is, so what it says of a wake is that none is missing.
+ * It has no locks: a thread looks, goes and tells in one step, as chan.c does with its Channels locked.
+ *  That chan.c does so, and its sleeps, are for test/chanCheck.
  *
- * Each of these takes away what chan.c does for its scenario, and must fail it:
- *   -DMUTANT_STALE       WAKE does not ask whether the thread still waits for
- *                        this (waits() in chan.c)
- *   -DMUTANT_EXPIRE      an expired wait does not look for a signal that came
- *   -DMUTANT_EXPIRE_ALL  an expired chanAll does not wake those behind it
- *
- * Not modelled: the queue of waiting Puts (the same code as that of Gets), the 0-v
- * probes, shutdown, and the locks.  A step here is what chan.c does while it
- * holds every lock it needs, so nothing is said of the lock ladder, nor of
- * whether the system runs the thread that holds a lock.
+ * The scenes, S from 1 to 16, are in chanScene.h
  *
  * Build and run:
- *   spin [-DTEST_...] [-DMUTANT_...] -a chanWake.pml
+ *   spin -DS=1 -a chanWake.pml
  *   cc -DSAFETY -O2 -o pan pan.c
- *   ./pan
+ *   ./pan -E -m400000    # -E: a thread may rightly wait for ever, what is wrong is asserted
+ * And with -DQUIT=0 to 3: that thread leaves in the midst of its wait, expired or cancelled
+ *
+ * Each of these takes a part of the rule away, and fails:
+ *   -DMUTANT_SHUT   S=5    a shut wakes nobody
+ *   -DMUTANT_LEAVE  S=1    a thread that leaves tells nobody, though it was woken (-DQUIT=0)
+ *   -DMUTANT_PASS   S=14   one that could not go is not passed over
  */
-
-#define NCHANS 3                  /* A, B and C, each of a single item */
-#define NGETS  2
-#define QLEN   4
-
-#define A 1                       /* a Channel's bit, in what a thread asks for */
-#define B 2
-#define C 4
-#define HAS(m, c) ((m) & (1 << (c)))
-
-#ifdef MUTANT_STALE
-#define WAITS(p, c) (true)
-#else
-#define WAITS(p, c) (HAS(asks[p], c))
+#ifndef QUIT
+#define QUIT 9             /* the thread that leaves, 9 none */
 #endif
-#ifdef MUTANT_EXPIRE
-#define UNSIGNALED(p) (true)
-#else
-#define UNSIGNALED(p) (signaled[p] == 0)
-#endif
-#ifdef MUTANT_EXPIRE_ALL
-#define WAKES_BEHIND false
-#else
-#define WAKES_BEHIND true
-#endif
+#define NT 4               /* threads */
+#define NC 2               /* Channels */
 
-bool item[NCHANS];
-byte queue[NCHANS * QLEN];        /* thread numbers, head first */
-byte queued[NCHANS];
+mtype = { NOP, GET, PUT, MGET, MPUT, SHT };  /* MGET, MPUT, SHT: monitors, 0 for val */
+mtype = { ONE, ALL };
 
-byte asks[NGETS];                 /* what the thread's wait is for */
-bool every[NGETS];                /* all of it (chanAll), or one (chanOne) */
-bool sleeps[NGETS];
-byte signaled[NGETS];             /* the Channels that did */
+byte cnt[NC];              /* items in the Store */
+byte cap[NC];              /* and its size */
+bool sht[NC];              /* is shut */
+byte line[NC];             /* places taken in its line */
 
-/* The inlines use the caller's i, k, p and found, and run in its atomic */
+typedef arr { mtype f; mtype o[2]; byte c[2]; byte n[2]; bool all; bool up; byte mk[2] };
+arr  a[NT];                /* what a thread asks for, its place in each line, 0: none; it is in them all; awake; and see WAIT */
+byte put, got, began;      /* items */
 
-inline take_head(c) {
-  p = queue[c * QLEN];
-  k = 0;
-  do
-  :: k + 1 < queued[c] -> queue[c * QLEN + k] = queue[c * QLEN + k + 1]; k++
-  :: else -> break
-  od;
-  queue[c * QLEN + k] = 0;
-  queued[c]--
+/* u is in line at x for k; ahead of t's i-th */
+#define INI(u,j,k,x)  (a[u].n[j] && a[u].o[j] == k && a[u].c[j] == x)
+#define IN(u,k,x)     (INI(u,0,k,x) || INI(u,1,k,x))
+#define HOLDS(u)      (a[u].f == ONE)
+#define AHJ(u,j,t,i)  (INI(u,j,a[t].o[i],a[t].c[i]) && a[u].n[j] < a[t].n[i])
+#define AHD(u,t,i)    (u != t && HOLDS(u) && (AHJ(u,0,t,i) || AHJ(u,1,t,i)))
+#define FIRST(t,i)    (!(AHD(0,t,i) || AHD(1,t,i) || AHD(2,t,i) || AHD(3,t,i)))
+#define WAITS(t,k,x)  ((t != 0 && IN(0,k,x)) || (t != 1 && IN(1,k,x)) || (t != 2 && IN(2,k,x)) || (t != 3 && IN(3,k,x)))
+
+/* the Store can */
+#define GIVES(x)      (cnt[x])
+#define TAKES(x)      (cnt[x] < cap[x])
+#define STORE(t,i)    ((a[t].o[i] == GET && GIVES(a[t].c[i])) || (a[t].o[i] == PUT && TAKES(a[t].c[i])))
+
+/* and it is its turn: first in line, or both sides wait, or there is no more to come */
+#define TURN(t,i)     (FIRST(t,i)\
+ || (a[t].o[i] == GET && (sht[a[t].c[i]] || WAITS(t,PUT,a[t].c[i])))\
+ || (a[t].o[i] == PUT && WAITS(t,GET,a[t].c[i])))
+#define DOES(t,i)     (STORE(t,i) && TURN(t,i))
+
+/* a monitor: Puts in line and the Store is full, Gets in line and it is empty */
+#define DEMAND(t,o,x) ((o == MGET && cnt[x] == cap[x] && WAITS(t,PUT,x)) || (o == MPUT && cnt[x] == 0 && WAITS(t,GET,x)))
+/* a shut: to all but a Get of what is left */
+#define SHUTS(o,x)    (sht[x] && o != NOP && !(o == GET && cnt[x]))
+#define EVT(t,i)      (SHUTS(a[t].o[i],a[t].c[i]) || DEMAND(t,a[t].o[i],a[t].c[i]))
+
+/* a chanAll does not wait for a shut, it only hears of one */
+#define QUIET(t,i)    (a[t].o[i] == NOP || a[t].o[i] == SHT)
+
+/* a thread goes when */
+#define GO(t) (a[t].all && (EVT(t,0) || EVT(t,1)\
+ || (a[t].f == ONE && (DOES(t,0) || DOES(t,1)))\
+ || (a[t].f == ALL && DOES(t,0) && (QUIET(t,1) || DOES(t,1)))))
+/* the same, whoever is ahead: at rest, nobody may be left so */
+#define CAN(t) (a[t].all && (EVT(t,0) || EVT(t,1)\
+ || (a[t].f == ONE && (STORE(t,0) || STORE(t,1)))\
+ || (a[t].f == ALL && STORE(t,0) && (QUIET(t,1) || STORE(t,1)))))
+
+inline join(t,i) {
+  if :: a[t].o[i] != NOP -> line[a[t].c[i]]++; a[t].n[i] = line[a[t].c[i]] :: else fi
 }
 
-inline find(c) {
-  found = false;
-  k = 0;
-  do
-  :: k < queued[c] && queue[c * QLEN + k] == id -> found = true; break
-  :: k < queued[c] && queue[c * QLEN + k] != id -> k++
-  :: else -> break
-  od
-}
-
-/* arriving: a place at the tail */
-inline at_tail(c) {
-  find(c);
+inline leave(t,i) {
   if
-  :: found -> skip
-  :: else -> queue[c * QLEN + queued[c]] = id; queued[c]++
+  :: a[t].n[i] ->
+    u = 0;
+    do
+    :: u < NT ->
+      if :: a[u].c[0] == a[t].c[i] && a[u].n[0] > a[t].n[i] -> a[u].n[0] = a[u].n[0] - 1 :: else fi;
+      if :: a[u].c[1] == a[t].c[i] && a[u].n[1] > a[t].n[i] -> a[u].n[1] = a[u].n[1] - 1 :: else fi;
+      u++
+    :: else -> break
+    od;
+    u = 0; line[a[t].c[i]]--; a[t].n[i] = 0
+  :: else
   fi
 }
 
-/* waiting again, having been woken for nothing: at the head */
-inline at_head(c) {
-  find(c);
+inline operate(t,i) {
   if
-  :: found -> skip
-  :: else ->
-     k = queued[c];
-     do
-     :: k > 0 -> queue[c * QLEN + k] = queue[c * QLEN + k - 1]; k--
-     :: else -> break
-     od;
-     queue[c * QLEN] = id;
-     queued[c]++
+  :: a[t].o[i] == GET -> assert(cnt[a[t].c[i]] > 0); cnt[a[t].c[i]]--; got++
+  :: a[t].o[i] == PUT -> assert(cnt[a[t].c[i]] < cap[a[t].c[i]] && !sht[a[t].c[i]]); cnt[a[t].c[i]]++; put++
+  :: else
   fi
 }
 
-/* WAKE: places are taken from the head till one is a thread's that waits */
-inline wake(c, me) {
+/* a place is asleep, woken for an item (or room for one), woken for an event,
+ * or asleep though it could go but for another Channel: and that one will wake it
+ */
+#define WAIT 0
+#define ITEM 1
+#define EVNT 2
+#define PASS 3
+
+inline settle(x) {
+  /* an event is for all */
+  u = 0; j2 = 0;
   do
-  :: queued[c] > 0 && item[c] ->
-     take_head(c);
-     if
-     :: p != me && sleeps[p] && WAITS(p, c) ->
-        signaled[p] = signaled[p] | (1 << c);
-        break
-     :: else -> skip
-     fi
-  :: else -> break
-  od
-}
-
-/* can it go on?  Arriving, it is behind those that wait; woken, it is not */
-inline scan(arriving) {
-  got = NCHANS;
-  go = all;
-  i = 0;
-  do
-  :: i < NCHANS && HAS(ask, i) ->
-     if
-     :: item[i] && (!arriving || queued[i] == 0) ->
-        if
-        :: got == NCHANS -> got = i
-        :: else -> skip
-        fi
-     :: else -> go = false
-     fi;
-     i++
-  :: i < NCHANS && !HAS(ask, i) -> i++
-  :: else -> break
-  od;
-  if
-  :: !all -> go = got < NCHANS
-  :: else -> skip
-  fi
-}
-
-inline take_items() {
-  i = 0;
-  do
-  :: i < NCHANS ->
-     if
-     :: HAS(ask, i) && (all || i == got) -> item[i] = false
-     :: else -> skip
-     fi;
-     i++
-  :: else -> break
-  od
-}
-
-inline wake_each(m, me) {
-  i = 0;
-  do
-  :: i < NCHANS ->
-     if
-     :: HAS(m, i) -> wake(i, me)
-     :: else -> skip
-     fi;
-     i++
-  :: else -> break
-  od
-}
-
-proctype get(byte id; byte ask; bool all; bool timed; byte next) {
-  byte i, k, p, got;
-  bool found, go, expired;
-
-again:
-  atomic {
-    scan(true);
+  :: u < NT ->
     if
-    :: go -> take_items()
-    :: else ->
-       i = 0;
-       do
-       :: i < NCHANS ->
-          if
-          :: HAS(ask, i) -> at_tail(i)
-          :: else -> skip
-          fi;
-          i++
-       :: else -> break
-       od;
-       asks[id] = ask;
-       every[id] = all;
-       signaled[id] = 0;
-       sleeps[id] = true
-    fi
-  }
-  do
-  :: go -> break
-  :: else ->
-end_sleeping:
-     if
-     :: signaled[id] != 0 -> skip
-     :: timed -> expired = true
-     fi;
-     /* between these two a wake can come */
-     atomic {
-       sleeps[id] = false;
-       if
-       :: expired && UNSIGNALED(id) ->
-          if
-          :: all && WAKES_BEHIND -> wake_each(ask, NGETS)
-          :: else -> skip
-          fi;
-          go = true
-       :: else ->
-          expired = false;
-          scan(false);
-          if
-          :: go ->
-             take_items();
-             wake_each(signaled[id], id)      /* of others, not needed here */
-          :: else ->
-             i = 0;
-             do
-             :: i < NCHANS ->
-                if
-                :: HAS(ask, i) -> at_head(i)
-                :: else -> skip
-                fi;
-                i++
-             :: else -> break
-             od;
-             signaled[id] = 0;
-             sleeps[id] = true
-          fi
-       fi
-     }
+    :: a[u].c[j2] == x && a[u].n[j2] && a[u].mk[j2] != EVNT && EVT(u,j2) -> a[u].mk[j2] = EVNT; a[u].up = 1
+    :: else
+    fi;
+    if :: j2 == 0 -> j2 = 1 :: else -> j2 = 0; u++ fi
+  :: else -> break
   od;
+  /* an item, or room for one, is for the next that has not looked in vain */
+  k = GET;
+  do
+  :: p = 1;
+    do
+    :: p <= line[x] ->
+      u = 0;
+      do
+      :: u < NT && !(INI(u,0,k,x) && a[u].n[0] == p) && !(INI(u,1,k,x) && a[u].n[1] == p) -> u++
+      :: else -> break
+      od;
+      if
+      :: u == NT -> p++
+      :: u < NT ->
+        i = (INI(u,0,k,x) && a[u].n[0] == p -> 0 : 1);
+        if
+        :: !STORE(u,i) -> break
+        :: STORE(u,i) && a[u].mk[i] == WAIT -> a[u].mk[i] = ITEM; a[u].up = 1; break
+        :: STORE(u,i) && (a[u].mk[i] == ITEM || a[u].mk[i] == EVNT) -> break
+#ifdef MUTANT_PASS
+        :: STORE(u,i) && a[u].mk[i] == PASS -> break
+#else
+        :: STORE(u,i) && a[u].mk[i] == PASS -> assert(a[u].f == ALL); p++
+#endif
+        fi
+      fi
+    :: else -> break
+    od;
+    if :: k == GET -> k = PUT :: else -> break fi
+  od;
+  k = NOP; u = 0; p = 0; i = 0
+}
+
+/* r: 0 or 1 the operation done, 2 all done, 3 an event, 4 neither yet, 5 it left */
+inline decide(t) {
   if
-  :: next != 0 -> ask = next; next = 0; goto again
-  :: else -> skip
+  :: t == QUIT -> r = 5         /* it expired, or was cancelled, awake or not */
+  :: a[t].up ->
+    if
+    :: EVT(t,0) || EVT(t,1) -> r = 3
+    :: else ->
+      if
+      :: !GO(t) -> looked(t)
+      :: else ->
+        if
+        :: a[t].f == ALL -> r = 2
+        :: a[t].f == ONE && DOES(t,0) -> r = 0
+        :: a[t].f == ONE && !DOES(t,0) -> r = 1
+        fi
+      fi
+    fi
   fi
 }
-
-proctype put(byte c) {
-  byte k, p;
-
-end_full:
-  atomic {
-    !item[c];
-    item[c] = true;
-    wake(c, NGETS)
-  }
+inline looked(t) {
+  if :: DOES(t,0) -> a[t].mk[0] = PASS :: else -> a[t].mk[0] = WAIT fi;
+  if :: DOES(t,1) -> a[t].mk[1] = PASS :: else -> a[t].mk[1] = WAIT fi
 }
-
-/* t sleeps, no signal on its way, and what it waits for is there */
-#define THERE(t, c)   (HAS(asks[t], c) && item[c])
-#define MISSING(t, c) (HAS(asks[t], c) && !item[c])
-#define SLEEPS_OVER(t) (sleeps[t] && signaled[t] == 0 && \
- ((every[t] && !MISSING(t, 0) && !MISSING(t, 1) && !MISSING(t, 2)) || \
-  (!every[t] && (THERE(t, 0) || THERE(t, 1) || THERE(t, 2)))))
-
-active proctype judge() {
-  timeout -> assert(!SLEEPS_OVER(0) && !SLEEPS_OVER(1))
+#ifdef MUTANT_LEAVE
+#define TOLD && r != 5
+#else
+#define TOLD
+#endif
+inline finish(t) {
+  a[t].up = 0;
+  if :: r == 0 || r == 2 -> operate(t,0) :: else fi;
+  if :: r == 1 || r == 2 -> operate(t,1) :: else fi;
+  if :: r != 4 -> a[t].all = 0; j = 0; do :: j < 2 -> leave(t,j); j++ :: else -> break od :: else fi;
+  j = 0;
+  do
+  :: j < 2 -> if :: a[t].o[j] != NOP TOLD -> settle(a[t].c[j]) :: else fi; j++
+  :: else -> break
+  od;
+  j = 0;
+  assert(put + began == got + cnt[0] + cnt[1])
 }
-
-init {
-  atomic {
-#ifdef TEST_EXPIRE_ALL
-    run get(0, A | B, true, true, 0);
-    run get(1, A, false, false, 0);
-    run put(0)
-#else
-#ifdef TEST_EXPIRE
-    run get(0, A, false, true, 0);
-    run get(1, A, false, false, 0);
-    run put(0)
-#else
-#ifdef TEST_AGAIN
-    run get(0, A | B, false, false, B);
-    run put(1);
-#else
-    run get(0, A | B, false, false, C);
-#endif
-    run get(1, B, false, false, 0);
-    run put(0);
-    run put(1)
-#endif
-#endif
-  }
+inline ask(t,F,O0,C0,O1,C1) {
+  a[t].f = F; a[t].o[0] = O0; a[t].c[0] = C0; a[t].o[1] = O1; a[t].c[1] = C1;
+  join(t,0); join(t,1); a[t].all = 1; a[t].up = 1; a[t].mk[0] = WAIT; a[t].mk[1] = WAIT
 }
+inline call(t,F,O0,C0,O1,C1) {
+  r = 4;
+  do
+  :: atomic {
+      r == 4 && (!a[t].all || a[t].up || t == QUIT) ->
+      if :: !a[t].all -> ask(t,F,O0,C0,O1,C1) :: else fi;
+      decide(t);
+      finish(t)
+    }
+  :: r != 4 -> break
+  od
+}
+#define G(t,x)  call(t,ONE,GET,x,NOP,0)
+#define P(t,x)  call(t,ONE,PUT,x,NOP,0)
+#define DP(t,x) call(t,ONE,MPUT,x,NOP,0)   /* wait for a Get to wait */
+#define DG(t,x) call(t,ONE,MGET,x,NOP,0)
+#ifdef MUTANT_SHUT
+#define SHUT(x) atomic { sht[x] = 1 }
+#else
+#define SHUT(x) atomic { sht[x] = 1; settle(x) }
+#endif
+#include "chanScene.h"

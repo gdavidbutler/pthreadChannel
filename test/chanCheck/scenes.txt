@@ -1,0 +1,737 @@
+# scenarios for chanCheck: chanCheck.c has how to read one. Those that once failed, and some of each kind.
+0 0 | o:s0,s1 o:s1,s0
+0 0 | a:s0,s1 a:s1,s0
+0 0 | o:s0,s1,G0 o:s1,s0 x0
+0 0 | o:G0,s1 o:s1,G0 o:P0
+0 0 | o:s0,G1 o:s1,G0 o:P1 o:P0
+0 0 0 | o:s0,G1 o:G1,s0 o:P1 o:P1
+0 0 0 | o:G2,s0,s1 o:G2,s1,s0 o:P2 o:P2
+0 0 0 | o:P2,s0,s1 o:P2,s1,s0 o:G2 o:G2
+0 0 0 | a:G2,G0,s1 a:G2,s1,G0 o:P2 o:P2
+0 | o:p0 o:p0 o:G0 o:G0 o:P0
+0 | o:p0 o:p0 a:G0 a:G0 o:P0
+0 | o:p0 o:p0 o:G0 o:G0 a:P0
+0.1 | o:g0 o:g0 o:P0 o:P0 o:G0
+0.1 | o:g0 o:g0 a:P0 a:P0 o:G0
+0.1 | o:g0 o:g0 o:P0 o:P0 a:G0
+2.2 | o:g0 o:g0 o:P0 o:P0 o:G0
+1 | o:p0 o:p0 o:G0 o:G0 o-:P0
+0 0 | o:p0,G1 o:p0 o:G0 o:P1
+0.1 0 | o:g0,G1 o:g0 o:P0 o:P1
+0 0 | a:p0,G1 o:p0 o:G0 x1
+0 0 | a~:p0,G1 o:p0 o:G0
+0.1 0 | a~:g0,G1 o:g0 o:P0
+0 0 | o:p0,G1 o:p0,G1 o:G0 o:P1
+0.1 0 | o:g0,G1 o:g0,G1 o:P0 o:P1
+0 0 | o:s0,G1 o:P1
+0 0 | o:s0,P1 o:G1 o:G1
+0 0 | a~:p0,p1 a~:p0,p1 o:G0 o:G1
+0.1 0.1 | a~:g0,g1 a~:g0,g1 o:P0 o:P1
+0 0 2 | o:s0,s1,G2 o:s1,s0,G2 o:P2 o:P2
+0 0 2 | o:s0,s1,G2 o:s1,s0,G2 o:P2 o-:G2
+0 0 0 | a:s0,s1,G2 a:s1,s0,G2 o:P2 o-:G2
+0 0 | a:G0,s1 a:s1,G0 o:P0 o-:G0
+0 0 | a:s0,G1 a:G1,s0 o:P1 o-:G1
+0 0 2 | a:s0,s1,G2 a:s1,s0,G2 o:P2 o:P2
+0.1 0 | a:G0,G1 x0 o:G0
+0.1s 0 | a:G0,G1 o:G0
+0.1s 0 | a:G0,G1 o-:G0
+2.2s 0 | a:G0,G1 o:G0 o:G0
+2.2 0 | a:G0,G1 a:G0,G1 x0 a:G0
+0.1s 0 | a:G0,G1 a:G0
+0 | o:G0 o:P0
+0.1 0 | a:G0,G1 o:G0
+0 0 | o:G0,G1 o:G1,G0 o:P0 o:P1
+2.2 0 | a:P0,G1 o:P0 o:G0
+0 0 2 | o:P0,P1,G2 o:P1,P0,G2 o:P2 o:P2
+0.1 0.1 2 | o:P0,P1,G2 o:P1,P0,G2 o:P2 o:P2
+0.1 0.1 2 | o:P0,P1,G2 o:P1,P0,G2 o:P2 o-:G2
+0.1 0.1 2 | o:P0,p1,G2 o:p1,P0,G2 o:P2 o-:G2
+0.1 0.1 2 | a:P0,P1,G2 a:P1,P0,G2 o:P2 o:P2
+0 0 2 | o:G0,G1,G2 o:G1,G0,G2 o:P2 o-:G2
+2 0 | o:G0 a:G0,G1 o:P0;o:P0;o:P0 o-:G0;o-:G0
+2 0 | o:G0 a:G0,G1 o:P0;o:P0;o:P0 o:G0;o:G0
+2 0 | o:G0 a:G0,G1 o:P0;o:P0 o:P0 o-:G0;o-:G0
+2.2 0 | o:P0 a:P0,G1 o:G0;o:G0;o:G0 o-:P0;o-:P0
+0 0 0 | o:G0,G1;a:G0,G2 o:G0 o:P1;o:P0
+0 0 | a:G0;a:G0,G1 o:G0 o:P0;o:P0
+2 2 | o:G0,G1 o:P0 o:P1
+2 2 | o:G0,G1 o:G1 o:P0 o:P1
+2.2 2 | o:P0,G1 o:G0 o:P1
+Z2 L2 | o:G0,G1 o:P0 o:P1
+0 0 0 | o:G0 o:G0,G1 a:G0,G2 o~:G1;o:P0;o-:G0;o:P0
+2 0 0 | o:G0 o:G0,G1 a:G0,G2 o~:G1;o:P0;o-:G0;o:P0
+1.1 2 0 | a:G0,G2 o:G0,G1 o:P1
+1.1 2 0 | a:G0,G2 a:G0,G1 o:P1
+1 1.1 0 | a:P1,G2 o:P1,G0 o:P0
+1.1 2 1 | a:G0,G2 o:G0,G1;o:G0,G1 o:P1;o:P1;o:P2
+2.2 0 | a~:G0,G1 o:G0 o:G0
+2 0 | a~:P0,G1 o:P0 o:P0
+0 0 | o:G0,G1 o:G1 o-:G0 o:P0;o:P1
+0 0 | o~:G0,G1 o:G1 o-:G0 o:P1;o:P0
+2.1 0 | o~:P0;o:P0 a:G0,G1 o-:P0;o-:G0
+1 0 | o~:P0 a:G0,G1 o:P0;o-:G0
+1.1 0 | o-:G0;o~:P0,G1;o-:P1 a:G0,G1 o:P0;o-:G0
+V1.1 0 | o~:P0;w0 a:G0,G1 o-:G0
+1.1 0 | o~:P0 a:G0,G1 o-:G0
+1.1 0 | o~:P0,G1 a:G0,G1 o-:G0
+1.1 0 0 | o~:P0;o:G1 a:G0,G2 o-:G0
+1 1 1 | o:G0,G1,G2 o:P0;o:P1;o:P2;o-:P2
+1 1 1 | o:G0,G1,G2 o:P0;o:P1;o:P2 o-:P2
+1.1 1.1 1.1 | o:P0,P1,P2 o:G0;o:G1;o:G2 o-:G2
+0 0 | o:G0 a~:G0,G1 o:G0 o:P0
+0 0 | o:G0 a:G0,G1 o:G0 o:P0
+0 0 | o:G0 o:G0 o:G0 o:P0
+0.1 0.1 | o:P0 a~:P0,P1 o:P0 o:G0
+0.1 0.1 | o:P0 a:P0,P1 o:P0 o:G0
+0 0 | o:G0 a:G0,s1 o:G0 o:P0 x1
+0 | o:p0 o:p0 o:G0 o~:G0 o:P0
+0 | o:p0 o:p0 a:G0 o~:G0 o:P0
+0 | o:p0 o:p0 a:G0 o~:G0 a:P0
+0.1 | o:g0 o:g0 o:P0 o~:P0 o:G0
+0.1 | o:g0 o:g0 a:P0 o~:P0 o:G0
+0.1 | o:g0 o:g0 a:P0 o~:P0 a:G0
+1.1 1 1.1 | a:G0,G1 o:G0 o:P0,P2 o:G2
+1 1.1 1 | a:P0,P1 o:P0 o:G0,G2 o:P2
+1.1 1 1.1 | a:G0,G1 a:G0 o:P0,P2 o:G2
+1 1.1 1 | a:P0,P1 a:P0 o:G0,G2 o:P2
+1.1 2.1 | a:G1,G0 o~:P1,G0 o~:G0,P1 o~:G0,G1
+1 2.1 | a:G1,G0 o~:P1,G0 o~:G0,P1 o~:G0,G1
+1.0 2.1 | a:G1,G0 o~:P1,G0 o~:G0,P1 o~:G0,G1
+1.1 2.1 | a:P1,P0 a~:G1,P0 a~:P0,G1 a~:P0,P1
+1.1 2.1 | a:P1,P0 o~:G1,P0 o~:P0,G1 a~:P0,P1
+1 2.1 | a:G1,G0 o~:P1,G0 o~:G0,P1 a~:G0,G1
+2 1.1 | o:G0 a:G0,G1 o~:P0,P1 o:P0;o:P0 o:G1
+2.2 1 | o:P0 a:P0,P1 o~:G0,G1 o:G0;o:G0 o:P1
+2.1 1.1 | o:G0,G1 a:G0,G1 o~:P0,P1 o:P0,G1 o:G1
+2.1 1 | o:P0,P1 a:P0,P1 o~:G0,G1 o:G0,P1 o:P1
+0 3.2 | a:P1,G0 a~:s1 o:G0,P1 o:P1,G0 o~:s0,G1
+0 2 | a:P1,G0 a~:G0,P1 o:P1,G0 o~:P0,P1 x1
+0 0 | a:G1,G0 a:P0,G1 a:P1,G0 o:G1 o:G1,P0
+0.1 2 | a-:G0;o~:P1 a-:P0,G1;a:G1,G0 a:G0,G1 a~:G0
+L2.2 L2.1 | a~:G0 a~:G0,G1 a~:G0,G1;o:G0 o-:G0;o:P0,P1
+1 1 | a-:G1,P0;o:G0,G1 a~:P1 x0;a:G1
+1.1 1 | o:G1,P0 o:G1,P0;o:P0,G1 o:P1,P0;o~:G0,P1
+1.1 2 | a:G0,G1 a:s0;o:G1,G0 x1;o~:G0
+1.1 L2.1 | a:G1 a:P1,P0;o-:G1 a~:G1 o-:G0;o:G0,G1
+2 2 | o:P1,G0 o:g0,G1 o~:G1 x0
+2 2.1 | a:P1,P0 a~:G0 o:G0,G1 o:G1,G0
+2 3.2 | a~:G0,G1 o:G1 o:P0,G1;o:G1 o~:s1,P0;a:P0
+2 3.2 | o:G0 o~:G0,P1;o:P1,G0 o~:P0,G1;o:G1,P0
+2.1 Z2 Z2 | a~:G0;o-:P1,G2 o:G2,G1,G0;a:P0,P1,P2 o:P0,P2,G1;o~:P2,P1,G0 o~:G1,G0;a-:G2
+2.2 1.1 | a:G0 a~:P0 o:P1,P0 o:g1,P0
+L2.2 L2.2 | a-:P1,G0;o:P0,P1 a:P1 o-:G0,P1;a:G1
+Z1 Z1 | a:G0,P1;a:G0 o:G0,P1;a-:G1,P0 x0;a:P1
+Z2 1 | a~:P0,G1;o~:P1 o-:P0,G1 o:P0,P1;o~:P0,P1
+L2.1 1.1 | o:G0,G1 o:p0,P1 a:G0,P1
+L2.1 1.1 | o:G1,P0 o~:g0,P1 a~:P1,P0
+L2.1 1.1 | o:G1,P0 o~:p0,P1 a:P1,G0
+0.1 0 | o:g0,G1 o:g0 o~:P0 o:P1
+1 0 | o:p0,G1 o:p0 o~:G0 o:P1
+0 0 | o:p0,G1 o:p0 o~:G0 o:P1
+0.1 | o:g0 o:g0 o~:P0
+0 | o:p0 o:p0 o~:G0
+0 0 | o~:G0 o:P0;o:P0 o-:G0 a~:G0,G1 o:G0
+0.1 0.1 | o~:P0 o:G0;o:G0 o-:P0 a~:P0,P1 o:P0
+0.1 0.1 | a:P0;a:P0,P1 o:P0 o:G0;o:G0
+3 0 | a~:G0,G1 o:G0 o:G0 o:P0;o:P0;o:P0
+3.3 0.1 | a~:P0,P1 o:P0 o:P0 o:G0;o:G0;o:G0
+0 0.1 | o:G0,g1 o:g1 o:P1 o:P0
+0 0 | o:G0,p1 o:p1 o:G1 o:P0
+0 0 | o:p0 a:G0,G1 o:P0
+0 0 | o:p0 a:G0,G1 o:P0 o-:G0
+0.1 0.1 | o:g0 a:P0,P1 o:G0
+0.1 0.1 | o:g0 a:P0,P1 o:G0 o-:P0
+0 0 | o:p0 a:G0,G1 o:P0 o:G0
+2 0 | o:p0 a:G0,G1 o:P0 o:G0;o:G0
+2.2 0.1 | o:g0 a:P0,P1 o:G0 o:P0;o:P0
+0.1 0.1 | a:G0 a:G0,G1 o:P1
+0.1 0.1 | a:G0 a:G0,P1
+0.1 0.1 | a:G0 a:G0,P1 a~:G0,G1
+0.1 0.1 | a:G0 a~:G0,G1 o-:G0
+0.1 0.1 | a:G0 a~:G0,s1
+0.1 0.1 | a:G0 a~:G1,G0 o:G1,G0
+0.1 0.1 | a:G0 a~:G1,G0 o:P1;o:P1
+0.1 0.1 | a:G0 o-:G0 o:G0,G1
+0.1 0.1 | a:G0 o:G0
+0.1 0.1 | a:G0,G1 a:G0,G1;o:G0 o:G0,G1
+0.1 0.1 | a:G0,G1 a:G0,P1
+0.1 0.1 | a:G0,G1 a~:G0,G1
+0.1 0.1 | a:G0,G1 a~:G0,s1 a~:G1,G0
+0.1 0.1 | a:G0,G1 a~:G1,G0 o:G1,G0
+0.1 0.1 | a:G0,G1 a~:G1,G0 x1
+0.1 0.1 | a:G0,G1 o:G0 o:G0
+0.1 0.1 | a:G0,G1 o:G0 o:P0
+0.1 0.1 | a:G0,G1 o:G0 x0
+0.1 0.1 | a:G0,G1 o:G0,G1 o:P1
+0.1 0.1 | a:G0,G1 o:G1,G0 o:P0
+0.1 0.1 | a:G0,G1 o:P1
+0.1 0.1 | a:G0,G1 o:P1 x0
+0.1 0.1 | a:G0,G1 o:P1 x1
+0.1 0.1 | a:G0,G1 o:P1;o:P1
+0.1 0.1 | a:G0,G1;o:G0 a:G0,P1 o:G0
+0.1 0.1 | a:G0,G1;o:G0 a~:G0,G1
+0.1 0.1 | a:G0,G1;o:G0 a~:G0,s1 a~:G1,G0
+0.1 0.1 | a:G0,G1;o:G0 o-:G0 x1
+0.1 0.1 | a:G0,G1;o:G0 o:G0
+0.1 0.1 | a:G0,P1 a:G0,P1 o:P1;o:P1
+0.1 0.1 | a:G0,P1 a~:G0,G1
+0.1 0.1 | a:G0,P1 a~:G0,s1 x1
+0.1 0.1 | a:G0,P1 o:G0 x1
+0.1 0.1 | a:G0,P1 o:P1
+0.1 0.1 | a:G0,P1 x0 x1
+0.1 0.1 | a:G1,G0 a~:G0,G1 o:P0
+0.1 0.1 | a:G1,G0 o-:G0 o:P1;o:P1
+0.1 0.1 | a:G1,G0 o:G1,G0 o:P0
+0.1 0.1 | a:G1,G0 o:P1
+0.1 0.1 | a:G1,G0 x0
+0.1 0.1 | a~:G0,G1 a~:G0,s1
+0.1 0.1 | a~:G0,G1 a~:G0,s1 a~:G1,G0
+0.1 0.1 | a~:G0,G1 a~:G0,s1 o:P1
+0.1 0.1 | a~:G0,G1 o:G0,G1 o:P0
+0.1 0.1 | a~:G0,G1 o:G0,G1 o:P1;o:P1
+0.1 0.1 | a~:G0,G1 o:G1,G0
+0.1 0.1 | a~:G0,G1 o:P1;o:P1
+0.1 0.1 | a~:G0,s1 a~:G1,G0 o:P1;o:P1
+0.1 0.1 | a~:G0,s1 a~:G1,G0 x0
+0.1 0.1 | a~:G0,s1 o-:G0
+0.1 0.1 | a~:G0,s1 o:G0,G1 x1
+0.1 0.1 | a~:G1,G0 o-:G0 o:G0,G1
+0.1 0.1 | a~:G1,G0 o:P1 x0
+0.1 0.1 | a~:G1,G0 x1
+0.1 0.1 | o-:G0 o:G0 o:P1
+0.1 0.1 | o-:G0 o:G0,G1 o:G1,G0
+0.1 0.1 | o-:G0 o:P1 x0
+0.1 0.1 | o:G0 o:G0,G1
+0.1 0.1 | o:G0 o:P0 o:P0
+0.1 0.1 | o:G0 o:P1 x0
+0.1 0.1 | o:G0,G1 o:G1,G0 o:P1;o:P1
+0.1 0.1 | o:G0,G1 o:G1,G0 x0
+0.1 0.1 | o:G0,G1 o:P0
+0.1 0.1 | o:G0,G1 x0 x0
+0.1 0.1 | o:G1,G0 o:P1 o:P1;o:P1
+0.1 0.1 | o:P0 o:P0
+0.1 0.1 | o:P0 o:P0 o:P0
+0.1 0.1 | o:P0 o:P0 o:P1;o:P1
+0.1 0.1 | o:P0 o:P0 x0
+0.1 0.1 | o:P0 o:P1;o:P1 x0
+0.1 0.1 | o:P1 o:P1
+0.1 0.1 | o:P1 x1
+0.1 0.1 | o:P1;o:P1 x0
+0.1 0.1 | o:P1;o:P1 x1
+0.1s 0 | a:G0 a:G0 o:G1,G0
+0.1s 0 | a:G0 a:G1,G0 o:G0,G1
+0.1s 0 | a:G0 a~:G1,G0
+0.1s 0 | a:G0 o:G0,G1 x0
+0.1s 0 | a:G0,G1 a:G0,G1
+0.1s 0 | a:G0,G1 a:G0,P1 a:G1,G0
+0.1s 0 | a:G0,G1 a:G0,P1 o:G0,G1
+0.1s 0 | a:G0,G1 a~:G0,G1 a~:G0,s1
+0.1s 0 | a:G0,G1 a~:G0,s1 o-:G0
+0.1s 0 | a:G0,G1 o-:G0 o:P1
+0.1s 0 | a:G0,G1 o-:G0 o:P1;o:P1
+0.1s 0 | a:G0,G1 o:G0 o:G0
+0.1s 0 | a:G0,G1 o:G0,G1 o:P1;o:P1
+0.1s 0 | a:G0,G1 o:P0
+0.1s 0 | a:G0,G1 x0 x1
+0.1s 0 | a:G0,G1 x1
+0.1s 0 | a:G0,G1;o:G0 a:G0,P1
+0.1s 0 | a:G0,G1;o:G0 a~:G0,G1 a~:G1,G0
+0.1s 0 | a:G0,G1;o:G0 a~:G0,s1 o:P1
+0.1s 0 | a:G0,G1;o:G0 a~:G0,s1 x1
+0.1s 0 | a:G0,G1;o:G0 o-:G0
+0.1s 0 | a:G0,G1;o:G0 o:G0,G1
+0.1s 0 | a:G0,G1;o:G0 o:G0,G1 x1
+0.1s 0 | a:G0,G1;o:G0 o:P0 o:P1;o:P1
+0.1s 0 | a:G0,P1 a:G0,P1 o:P1
+0.1s 0 | a:G0,P1 a~:G0,s1
+0.1s 0 | a:G0,P1 a~:G0,s1 o:G0,G1
+0.1s 0 | a:G0,P1 o:G1,G0 x1
+0.1s 0 | a:G0,P1 o:P1;o:P1
+0.1s 0 | a:G0,P1 x0 x0
+0.1s 0 | a:G1,G0 a~:G0,G1 a~:G0,s1
+0.1s 0 | a:G1,G0 o:G0 o:P1
+0.1s 0 | a:G1,G0 o:G0,G1 o:G0,G1
+0.1s 0 | a:G1,G0 o:G0,G1 o:P1;o:P1
+0.1s 0 | a:G1,G0 o:P0
+0.1s 0 | a:G1,G0 o:P1
+0.1s 0 | a:G1,G0 x0 x0
+0.1s 0 | a~:G0,G1 a~:G0,s1 a~:G1,G0
+0.1s 0 | a~:G0,G1 a~:G0,s1 o:G0,G1
+0.1s 0 | a~:G0,G1 a~:G1,G0 x1
+0.1s 0 | a~:G0,G1 o:P1
+0.1s 0 | a~:G0,s1 o-:G0 x0
+0.1s 0 | a~:G0,s1 o:G0 x1
+0.1s 0 | a~:G0,s1 o:G1,G0 o:P1
+0.1s 0 | a~:G0,s1 o:G1,G0 o:P1;o:P1
+0.1s 0 | a~:G0,s1 o:G1,G0 x0
+0.1s 0 | a~:G1,G0 a~:G1,G0
+0.1s 0 | a~:G1,G0 o:P1 x0
+0.1s 0 | o-:G0 o:P0
+0.1s 0 | o-:G0 o:P1
+0.1s 0 | o-:G0 o:P1 x1
+0.1s 0 | o-:G0 o:P1;o:P1
+0.1s 0 | o-:G0 x0
+0.1s 0 | o:G0 o:G0,G1 x1
+0.1s 0 | o:G0 x1
+0.1s 0 | o:G0,G1 o:P1
+0.1s 0 | o:G1,G0 o:P0 x0
+0.1s 0 | o:G1,G0 o:P1 x1
+0.1s 0 | o:P0 o:P1 x0
+0.1s 0 | o:P0 o:P1;o:P1 x0
+0.1s 0 | o:P1 x1
+0.1s 0 | o:P1;o:P1 x0 x1
+0.1s 0 | x0 x0 x0
+2.1 0 | a:G0 a:G0,G1 o:P0
+2.1 0 | a:G0 a:G0,G1 x0
+2.1 0 | a:G0 a:G0,G1;o:G0
+2.1 0 | a:G0 a:G0,G1;o:G0 a~:G1,G0
+2.1 0 | a:G0 a~:G0,G1
+2.1 0 | a:G0 a~:G0,G1 a~:G0,G1
+2.1 0 | a:G0 a~:G0,G1 o:P0
+2.1 0 | a:G0 a~:G0,s1 o:G0
+2.1 0 | a:G0 a~:G1,G0
+2.1 0 | a:G0 a~:G1,G0 o:G1,G0
+2.1 0 | a:G0 o-:G0
+2.1 0 | a:G0 o:G0
+2.1 0 | a:G0 o:G0,G1
+2.1 0 | a:G0,G1 a:G0,P1 o-:G0
+2.1 0 | a:G0,G1 a:G1,G0 o:G0,G1
+2.1 0 | a:G0,G1 a~:G0,G1 o:G1,G0
+2.1 0 | a:G0,G1 a~:G0,s1 o:G0
+2.1 0 | a:G0,G1 o-:G0 o:P1;o:P1
+2.1 0 | a:G0,G1 o:G1,G0 o:P1;o:P1
+2.1 0 | a:G0,G1 o:P1;o:P1
+2.1 0 | a:G0,G1 o:P1;o:P1 x1
+2.1 0 | a:G0,G1 x0
+2.1 0 | a:G0,G1;o:G0 a:G0,G1;o:G0 o:P0
+2.1 0 | a:G0,G1;o:G0 a:G0,P1 o:G0,G1
+2.1 0 | a:G0,G1;o:G0 a~:G0,G1 o:G1,G0
+2.1 0 | a:G0,G1;o:G0 o:G1,G0 o:G1,G0
+2.1 0 | a:G0,G1;o:G0 o:G1,G0 x0
+2.1 0 | a:G0,G1;o:G0 o:P0
+2.1 0 | a:G0,G1;o:G0 o:P0 o:P0
+2.1 0 | a:G0,G1;o:G0 o:P0 o:P1
+2.1 0 | a:G0,P1 a~:G0,G1 o-:G0
+2.1 0 | a:G0,P1 o:G0 o:G0,G1
+2.1 0 | a:G0,P1 o:G0 x1
+2.1 0 | a:G0,P1 o:P0 x0
+2.1 0 | a:G0,P1 x1
+2.1 0 | a:G1,G0 o:G1,G0 o:P0
+2.1 0 | a:G1,G0 o:P0 x1
+2.1 0 | a~:G0,G1 o-:G0 o:P1
+2.1 0 | a~:G0,G1 o-:G0 o:P1;o:P1
+2.1 0 | a~:G0,G1 x0
+2.1 0 | a~:G0,s1 a~:G1,G0
+2.1 0 | a~:G0,s1 a~:G1,G0 o:P1;o:P1
+2.1 0 | a~:G0,s1 o-:G0 o:G1,G0
+2.1 0 | a~:G0,s1 o:G1,G0
+2.1 0 | a~:G0,s1 o:G1,G0 x0
+2.1 0 | a~:G0,s1 o:P0 o:P1;o:P1
+2.1 0 | a~:G1,G0 o:G0,G1
+2.1 0 | a~:G1,G0 x0
+2.1 0 | a~:G1,G0 x1 x1
+2.1 0 | o-:G0 o:G0 o:P1
+2.1 0 | o-:G0 o:G0,G1 o:P1
+2.1 0 | o-:G0 o:P1;o:P1 x1
+2.1 0 | o:G0 o:P1
+2.1 0 | o:G0,G1 x1
+2.1 0 | o:P1 o:P1;o:P1
+2.2 0 | a:G0 a:G0 o:P1
+2.2 0 | a:G0 a:G0 o:P1;o:P1
+2.2 0 | a:G0 a:G0,G1;o:G0 a~:G0,s1
+2.2 0 | a:G0 a:G1,G0 a~:G0,s1
+2.2 0 | a:G0 a~:G1,G0 x0
+2.2 0 | a:G0 o-:G0 o:P0
+2.2 0 | a:G0 o-:G0 o:P1;o:P1
+2.2 0 | a:G0 o:G1,G0
+2.2 0 | a:G0 o:G1,G0 o:G1,G0
+2.2 0 | a:G0,G1 a:G0,G1;o:G0 x0
+2.2 0 | a:G0,G1 a:G1,G0 o:G0,G1
+2.2 0 | a:G0,G1 a~:G0,G1 a~:G0,G1
+2.2 0 | a:G0,G1 o-:G0 o:G0,G1
+2.2 0 | a:G0,G1 o:G0 o:P0
+2.2 0 | a:G0,G1;o:G0 a:G0,G1;o:G0 x0
+2.2 0 | a:G0,G1;o:G0 a:G1,G0 o:G0,G1
+2.2 0 | a:G0,G1;o:G0 a~:G0,G1 a~:G0,s1
+2.2 0 | a:G0,G1;o:G0 a~:G0,s1
+2.2 0 | a:G0,G1;o:G0 a~:G0,s1 a~:G1,G0
+2.2 0 | a:G0,G1;o:G0 a~:G0,s1 o:P1;o:P1
+2.2 0 | a:G0,G1;o:G0 o-:G0 o:G0,G1
+2.2 0 | a:G0,G1;o:G0 o:G0,G1 o:P0
+2.2 0 | a:G0,G1;o:G0 o:G1,G0
+2.2 0 | a:G0,G1;o:G0 o:P0 x1
+2.2 0 | a:G0,G1;o:G0 o:P1 x0
+2.2 0 | a:G0,P1 a~:G1,G0 o:P1;o:P1
+2.2 0 | a:G0,P1 a~:G1,G0 x1
+2.2 0 | a:G0,P1 o:G0 o:P1;o:P1
+2.2 0 | a:G0,P1 o:G1,G0
+2.2 0 | a:G0,P1 o:G1,G0 x0
+2.2 0 | a:G1,G0 a~:G0,G1 o:G1,G0
+2.2 0 | a:G1,G0 o-:G0 x0
+2.2 0 | a:G1,G0 o:G0 o:G0,G1
+2.2 0 | a:G1,G0 o:G0 o:G1,G0
+2.2 0 | a:G1,G0 o:G0,G1 o:G0,G1
+2.2 0 | a~:G0,G1 a~:G0,G1 a~:G1,G0
+2.2 0 | a~:G0,G1 a~:G0,G1 o:G0
+2.2 0 | a~:G0,G1 o-:G0 o:G0
+2.2 0 | a~:G0,G1 o-:G0 x1
+2.2 0 | a~:G0,G1 o:P1
+2.2 0 | a~:G0,s1 o-:G0 o:P0
+2.2 0 | a~:G0,s1 o:P1
+2.2 0 | a~:G0,s1 x0
+2.2 0 | a~:G1,G0 a~:G1,G0 o:P1;o:P1
+2.2 0 | a~:G1,G0 o:G0
+2.2 0 | a~:G1,G0 o:P0
+2.2 0 | a~:G1,G0 x1
+2.2 0 | o-:G0 o-:G0 o:P0
+2.2 0 | o-:G0 o:G1,G0
+2.2 0 | o-:G0 o:P1;o:P1
+2.2 0 | o-:G0 x1
+2.2 0 | o:G0 o:P1;o:P1
+2.2 0 | o:G0 x1
+2.2s 0 | a:G0 a:G0,G1 a~:G0,s1
+2.2s 0 | a:G0 a:G0,G1 o:P1
+2.2s 0 | a:G0 a:G0,G1;o:G0 a~:G0,s1
+2.2s 0 | a:G0 a:G0,G1;o:G0 o:P1;o:P1
+2.2s 0 | a:G0 a:G0,P1 o:P0
+2.2s 0 | a:G0 a:G1,G0
+2.2s 0 | a:G0 a:G1,G0 o:P1
+2.2s 0 | a:G0 a:G1,G0 x0
+2.2s 0 | a:G0 a~:G0,G1 a~:G0,s1
+2.2s 0 | a:G0 a~:G0,s1 o:G0
+2.2s 0 | a:G0 o-:G0 x0
+2.2s 0 | a:G0 o:G0
+2.2s 0 | a:G0 o:G0,G1 x0
+2.2s 0 | a:G0 o:G1,G0 o:P1;o:P1
+2.2s 0 | a:G0 o:P0 x0
+2.2s 0 | a:G0 o:P1 o:P1;o:P1
+2.2s 0 | a:G0 o:P1 x0
+2.2s 0 | a:G0,G1 a:G0,P1 x0
+2.2s 0 | a:G0,G1 a:G1,G0 x1
+2.2s 0 | a:G0,G1 a~:G0,s1
+2.2s 0 | a:G0,G1 a~:G0,s1 o:P1
+2.2s 0 | a:G0,G1 o:G0 o:P0
+2.2s 0 | a:G0,G1 o:G0,G1 o:G1,G0
+2.2s 0 | a:G0,G1 o:G0,G1 o:P1
+2.2s 0 | a:G0,G1 o:P0
+2.2s 0 | a:G0,G1 o:P1
+2.2s 0 | a:G0,G1;o:G0 a:G0,P1
+2.2s 0 | a:G0,G1;o:G0 a:G0,P1 o:G0
+2.2s 0 | a:G0,G1;o:G0 o:G1,G0 o:P1;o:P1
+2.2s 0 | a:G0,G1;o:G0 o:G1,G0 x1
+2.2s 0 | a:G0,G1;o:G0 o:P0
+2.2s 0 | a:G0,G1;o:G0 o:P1;o:P1
+2.2s 0 | a:G0,P1 a~:G0,s1
+2.2s 0 | a:G0,P1 a~:G1,G0
+2.2s 0 | a:G0,P1 o:P0 o:P1
+2.2s 0 | a:G0,P1 o:P0 x1
+2.2s 0 | a:G0,P1 o:P1;o:P1
+2.2s 0 | a:G0,P1 x0
+2.2s 0 | a:G1,G0 a:G1,G0
+2.2s 0 | a:G1,G0 a~:G0,G1 a~:G0,G1
+2.2s 0 | a:G1,G0 a~:G0,s1 o:P1;o:P1
+2.2s 0 | a:G1,G0 a~:G1,G0
+2.2s 0 | a:G1,G0 a~:G1,G0 o:P0
+2.2s 0 | a:G1,G0 o-:G0 x0
+2.2s 0 | a:G1,G0 o:P1;o:P1
+2.2s 0 | a~:G0,G1 a~:G0,s1 o:G0
+2.2s 0 | a~:G0,G1 o-:G0 o:G1,G0
+2.2s 0 | a~:G0,G1 o:G0 o:G0,G1
+2.2s 0 | a~:G0,G1 o:G1,G0 o:P0
+2.2s 0 | a~:G0,G1 o:P1;o:P1
+2.2s 0 | a~:G0,s1 a~:G1,G0
+2.2s 0 | a~:G0,s1 o:G0,G1
+2.2s 0 | a~:G0,s1 o:G1,G0 x0
+2.2s 0 | a~:G0,s1 o:P1
+2.2s 0 | a~:G1,G0 a~:G1,G0 x1
+2.2s 0 | a~:G1,G0 o-:G0 x1
+2.2s 0 | a~:G1,G0 o:G0 o:P1;o:P1
+2.2s 0 | a~:G1,G0 o:G0,G1 o:P0
+2.2s 0 | a~:G1,G0 o:G1,G0
+2.2s 0 | a~:G1,G0 o:P1
+2.2s 0 | o:G0 o:G0 o:G0,G1
+2.2s 0 | o:G0 o:G0,G1
+2.2s 0 | o:G0 o:P0 o:P1
+2.2s 0 | o:G0,G1 o:G1,G0 x0
+2.2s 0 | o:G0,G1 o:P1 o:P1;o:P1
+2.2s 0 | o:G1,G0 o:P0 o:P1;o:P1
+2.2s 0 | o:G1,G0 o:P0 x1
+2.2s 0 | o:P0 o:P1
+2.2s 0 | o:P1 o:P1
+2.2s 0 | o:P1 x1
+2.2s 0 | o:P1;o:P1 o:P1;o:P1
+2.2s 2.1s | a:G0 a:G0,G1 a:G0,P1
+2.2s 2.1s | a:G0 a~:G0,G1 a~:G0,G1
+2.2s 2.1s | a:G0 a~:G0,s1
+2.2s 2.1s | a:G0 a~:G1,G0 o:P0
+2.2s 2.1s | a:G0 o:G0 x0
+2.2s 2.1s | a:G0 o:G0,G1
+2.2s 2.1s | a:G0 o:G0,G1 o:P1;o:P1
+2.2s 2.1s | a:G0 o:G1,G0 o:P0
+2.2s 2.1s | a:G0,G1 a:G0,G1;o:G0 a~:G1,G0
+2.2s 2.1s | a:G0,G1 a:G0,G1;o:G0 o:G1,G0
+2.2s 2.1s | a:G0,G1 a:G0,G1;o:G0 o:P1;o:P1
+2.2s 2.1s | a:G0,G1 a:G1,G0 o:G0,G1
+2.2s 2.1s | a:G0,G1 a:G1,G0 o:P1;o:P1
+2.2s 2.1s | a:G0,G1 a~:G0,G1 a~:G1,G0
+2.2s 2.1s | a:G0,G1 a~:G1,G0 o-:G0
+2.2s 2.1s | a:G0,G1 a~:G1,G0 o:G0
+2.2s 2.1s | a:G0,G1 o-:G0 o:G1,G0
+2.2s 2.1s | a:G0,G1 o-:G0 o:P0
+2.2s 2.1s | a:G0,G1;o:G0 a~:G1,G0 o:P1;o:P1
+2.2s 2.1s | a:G0,G1;o:G0 o-:G0 o:P0
+2.2s 2.1s | a:G0,G1;o:G0 o:G0 o:G0,G1
+2.2s 2.1s | a:G0,G1;o:G0 o:P0
+2.2s 2.1s | a:G0,G1;o:G0 o:P1
+2.2s 2.1s | a:G0,P1 a:G0,P1 o:G1,G0
+2.2s 2.1s | a:G0,P1 a:G1,G0 o:P1
+2.2s 2.1s | a:G0,P1 a~:G0,G1 a~:G1,G0
+2.2s 2.1s | a:G0,P1 a~:G1,G0 x1
+2.2s 2.1s | a:G0,P1 o-:G0
+2.2s 2.1s | a:G0,P1 o-:G0 o:G0,G1
+2.2s 2.1s | a:G0,P1 o-:G0 o:P1;o:P1
+2.2s 2.1s | a:G0,P1 o:G0,G1
+2.2s 2.1s | a:G0,P1 o:P1 x0
+2.2s 2.1s | a:G1,G0 a~:G1,G0 a~:G1,G0
+2.2s 2.1s | a:G1,G0 o:G0 o:P1;o:P1
+2.2s 2.1s | a:G1,G0 o:P0 x1
+2.2s 2.1s | a~:G0,G1 o-:G0 o:G1,G0
+2.2s 2.1s | a~:G0,G1 o:G0 o:P1;o:P1
+2.2s 2.1s | a~:G0,G1 o:G1,G0
+2.2s 2.1s | a~:G0,G1 o:P1;o:P1
+2.2s 2.1s | a~:G0,s1 a~:G1,G0
+2.2s 2.1s | a~:G0,s1 a~:G1,G0 o:G0
+2.2s 2.1s | a~:G0,s1 o:G0 o:G0,G1
+2.2s 2.1s | a~:G0,s1 o:G0 o:P0
+2.2s 2.1s | a~:G0,s1 x0
+2.2s 2.1s | a~:G1,G0 o:G0 o:P1
+2.2s 2.1s | a~:G1,G0 o:G0 x1
+2.2s 2.1s | o-:G0 o:G0,G1
+2.2s 2.1s | o-:G0 o:G0,G1 o:G0,G1
+2.2s 2.1s | o-:G0 o:P1 o:P1
+2.2s 2.1s | o:G0 o:G0 x1
+2.2s 2.1s | o:G0,G1 x0
+2.2s 2.1s | o:G1,G0 o:P0 o:P1
+2.2s 2.1s | o:G1,G0 o:P1
+2.2s 2.1s | o:G1,G0 o:P1;o:P1
+2.2s 2.1s | o:P0 o:P0 x1
+2.2s 2.1s | o:P1 o:P1 x1
+2.2s 2.1s | o:P1 o:P1;o:P1
+3.3s 0 | a:G0 a:G0 o:P0
+3.3s 0 | a:G0 a:G0,G1 o:G0
+3.3s 0 | a:G0 a:G0,G1;o:G0 o:G1,G0
+3.3s 0 | a:G0 a:G1,G0 o:G1,G0
+3.3s 0 | a:G0 a~:G0,G1 x0
+3.3s 0 | a:G0 a~:G0,s1
+3.3s 0 | a:G0 a~:G0,s1 o-:G0
+3.3s 0 | a:G0 a~:G0,s1 o:P0
+3.3s 0 | a:G0 o:G0
+3.3s 0 | a:G0,G1 a:G0,G1 a~:G0,s1
+3.3s 0 | a:G0,G1 a:G0,G1 o-:G0
+3.3s 0 | a:G0,G1 a~:G1,G0 o:P1
+3.3s 0 | a:G0,G1 o-:G0
+3.3s 0 | a:G0,G1 o:G0,G1
+3.3s 0 | a:G0,G1 o:P1
+3.3s 0 | a:G0,G1 o:P1 o:P1;o:P1
+3.3s 0 | a:G0,G1 x1
+3.3s 0 | a:G0,G1;o:G0 a:G1,G0
+3.3s 0 | a:G0,G1;o:G0 o:G0,G1 x1
+3.3s 0 | a:G0,G1;o:G0 x1
+3.3s 0 | a:G0,P1 a:G1,G0 x0
+3.3s 0 | a:G0,P1 a~:G1,G0
+3.3s 0 | a:G0,P1 o-:G0 o:P1
+3.3s 0 | a:G1,G0 a~:G0,G1 x1
+3.3s 0 | a:G1,G0 o:G0 o:P0
+3.3s 0 | a:G1,G0 o:G0,G1
+3.3s 0 | a:G1,G0 o:G1,G0 o:P0
+3.3s 0 | a:G1,G0 o:G1,G0 x1
+3.3s 0 | a~:G0,G1 a~:G0,s1 o:G0,G1
+3.3s 0 | a~:G0,G1 a~:G1,G0 o:G1,G0
+3.3s 0 | a~:G0,G1 a~:G1,G0 o:P0
+3.3s 0 | a~:G0,G1 o-:G0 o:P1;o:P1
+3.3s 0 | a~:G0,G1 o-:G0 x1
+3.3s 0 | a~:G0,G1 o:G0
+3.3s 0 | a~:G0,G1 o:G0 o:G0,G1
+3.3s 0 | a~:G0,G1 o:G1,G0
+3.3s 0 | a~:G0,G1 o:P0 x0
+3.3s 0 | a~:G0,G1 o:P1
+3.3s 0 | a~:G0,G1 o:P1 o:P1;o:P1
+3.3s 0 | a~:G0,s1 o-:G0 o-:G0
+3.3s 0 | a~:G1,G0 a~:G1,G0 x0
+3.3s 0 | a~:G1,G0 o:G0 o:P1
+3.3s 0 | a~:G1,G0 o:G0,G1 o:G1,G0
+3.3s 0 | a~:G1,G0 o:P1;o:P1
+3.3s 0 | o-:G0 o:G1,G0 o:P1;o:P1
+3.3s 0 | o-:G0 o:P0
+3.3s 0 | o-:G0 o:P1;o:P1 x0
+3.3s 0 | o:G0 o:G0,G1
+3.3s 0 | o:G0 o:G1,G0 o:P0
+3.3s 0 | o:G0 o:G1,G0 o:P1;o:P1
+3.3s 0 | o:G0,G1 o:P1;o:P1
+3.3s 0 | o:P0 o:P0 o:P1;o:P1
+3.3s 0 | x0 x1
+L2.2 0 | a:G0 a:G0,G1;o:G0 a~:G0,G1
+L2.2 0 | a:G0 a:G0,G1;o:G0 o:P0
+L2.2 0 | a:G0 a:G1,G0
+L2.2 0 | a:G0 a:G1,G0 x0
+L2.2 0 | a:G0 a~:G0,G1 o:P1;o:P1
+L2.2 0 | a:G0 a~:G1,G0 o:P0
+L2.2 0 | a:G0 o:P1
+L2.2 0 | a:G0 o:P1;o:P1
+L2.2 0 | a:G0,G1 a:G0,G1 a:G0,P1
+L2.2 0 | a:G0,G1 a:G0,G1 a:G1,G0
+L2.2 0 | a:G0,G1 a:G0,P1 a~:G1,G0
+L2.2 0 | a:G0,G1 a:G0,P1 o:P0
+L2.2 0 | a:G0,G1 a:G1,G0 o:P1
+L2.2 0 | a:G0,G1 a~:G1,G0 o:P1
+L2.2 0 | a:G0,G1 o:G0,G1
+L2.2 0 | a:G0,G1 o:G1,G0
+L2.2 0 | a:G0,G1 o:P0 x0
+L2.2 0 | a:G0,G1 o:P1
+L2.2 0 | a:G0,G1 o:P1 x0
+L2.2 0 | a:G0,G1;o:G0 a:G0,G1;o:G0 x0
+L2.2 0 | a:G0,G1;o:G0 a:G1,G0 a~:G0,G1
+L2.2 0 | a:G0,G1;o:G0 a~:G1,G0 o-:G0
+L2.2 0 | a:G0,G1;o:G0 o-:G0 o:P1;o:P1
+L2.2 0 | a:G0,G1;o:G0 o:P1;o:P1
+L2.2 0 | a:G0,P1 a:G1,G0 a~:G1,G0
+L2.2 0 | a:G0,P1 a:G1,G0 o:P1
+L2.2 0 | a:G0,P1 a~:G0,G1
+L2.2 0 | a:G0,P1 a~:G0,G1 o:P0
+L2.2 0 | a:G0,P1 a~:G0,s1 o:G1,G0
+L2.2 0 | a:G0,P1 a~:G1,G0
+L2.2 0 | a:G0,P1 a~:G1,G0 o:G0,G1
+L2.2 0 | a:G0,P1 o:G0 o:P0
+L2.2 0 | a:G0,P1 o:G0 o:P1;o:P1
+L2.2 0 | a:G0,P1 o:G0 x1
+L2.2 0 | a:G0,P1 o:G0,G1
+L2.2 0 | a:G0,P1 o:P1;o:P1 o:P1;o:P1
+L2.2 0 | a:G0,P1 x1
+L2.2 0 | a:G1,G0 a:G1,G0 o:G0,G1
+L2.2 0 | a:G1,G0 a~:G0,s1 a~:G0,s1
+L2.2 0 | a:G1,G0 a~:G1,G0
+L2.2 0 | a:G1,G0 a~:G1,G0 o:G0
+L2.2 0 | a:G1,G0 o:G0
+L2.2 0 | a:G1,G0 o:G0 o:G1,G0
+L2.2 0 | a:G1,G0 o:G0,G1
+L2.2 0 | a:G1,G0 o:P0
+L2.2 0 | a~:G0,G1 a~:G0,s1 o:G0,G1
+L2.2 0 | a~:G0,G1 a~:G0,s1 o:P0
+L2.2 0 | a~:G0,G1 a~:G1,G0 o:G1,G0
+L2.2 0 | a~:G0,G1 o-:G0 o-:G0
+L2.2 0 | a~:G0,G1 o-:G0 o:P0
+L2.2 0 | a~:G0,G1 o:G1,G0 o:P0
+L2.2 0 | a~:G0,G1 o:P0 o:P0
+L2.2 0 | a~:G0,G1 o:P0 x1
+L2.2 0 | a~:G0,G1 o:P1
+L2.2 0 | a~:G0,G1 x1
+L2.2 0 | a~:G0,s1 a~:G1,G0
+L2.2 0 | a~:G0,s1 a~:G1,G0 o:P1
+L2.2 0 | a~:G0,s1 a~:G1,G0 x0
+L2.2 0 | a~:G0,s1 o-:G0 o:P0
+L2.2 0 | a~:G0,s1 o:G0,G1 o:G0,G1
+L2.2 0 | a~:G0,s1 o:P1 o:P1;o:P1
+L2.2 0 | a~:G0,s1 o:P1;o:P1 x1
+L2.2 0 | a~:G1,G0 o-:G0
+L2.2 0 | a~:G1,G0 o:G0,G1 o:P1
+L2.2 0 | a~:G1,G0 o:G1,G0 o:P1;o:P1
+L2.2 0 | a~:G1,G0 o:P0 x0
+L2.2 0 | o-:G0 o:G0
+L2.2 0 | o-:G0 o:G1,G0 o:P0
+L2.2 0 | o:G0 o:P0 o:P1;o:P1
+L2.2 0 | o:G0 x1 x1
+L2.2 0 | o:G0,G1 o:G0,G1
+L2.2 0 | o:G1,G0 o:P0
+L2.2 0 | o:G1,G0 o:P0 x1
+L2.2 0 | o:P1 o:P1;o:P1
+0.1 | o:g0 o:g0 o:P0 o-:G0 o-:P0
+0.1 0 | o:p0 o:p0 a:G0,G1 o-:G0 o:P0
+0 0.1 | o:g0 o:g0 a:P0,P1 o-:P0 o:G0
+0.1 0 0.1 | o:p0 o:p0 a:G0,G1 o:P2,P0 o-:G0;o-:G2
+0 0.1 0 | o:g0 o:g0 a:P0,P1 o:G2,G0 o-:P0;o-:P2
+0.1 0.1 0 | o:p0 o:p0 a:G0,G2 a:P0,P1 o-:G0
+0 0 0.1 | o:g0 o:g0 a:P0,P2 a:G0,G1 o-:P0
+0.1 0 | o:p0 o:p0 a:G0,G1 a:G0 o~:P0
+0 0.1 | o:g0 o:g0 a:P0,P1 a:P0 o~:G0
+0.1 0 | o:p0 o:p0 a~:G0,G1 a:G0 o~:P0
+0 0.1 | o:g0 o:g0 a~:P0,P1 a:P0 o~:G0
+0.1 0 | o:p0 o:p0 a:G0,G1;a~:G0,G1 a:G0 o~:P0
+0 0.1 | o:g0 o:g0 a:P0,P1;a~:P0,P1 a:P0 o~:G0
+1 1 | a:G0,G1 o:G0 o:G1 o:P0
+2.2 0 0 | o:p0;o:P2 o:p0 a:G0,G2 a:G0,G1 o:G0
+0 0 | o:g1;o:G1 a:P1,G0 o:P1 o:g1;o:G1 o:P1
+0.1 0 | o:g0;o:G0 o:g0;o:P1 a:P0,G1 o:P0
+2 0.1 0.1 | o:g0;o:G2 o:g0 a:P0,P2 a:P0,P1 o:P0
+0.1 0.1 | o:p1;o:P1 a:G1,P0 o:G1 o:p1;o:P1 o:G1
+0 0.1 | o:p0;o:P0 o:p0;o:G1 a:G0,P1 o:G0
+0 | a:G0 o:G0 o~:G0 o~:G0 o~:P0
+0.1 | a:P0 o:P0 o~:P0 o~:P0 o~:G0
+0.1 | a:P0;o:P0 o-:P0;a-:G0 o~:P0 o~:P0;a~:P0
+0 | a:G0;o:G0 o-:G0;a-:P0 o~:G0 o~:G0;a~:G0
+0.1 2.2 | a:P0 a:P0,P1 a:P1,P0 o~:P0;o:P1,G0
+0 2 | a:G0 a:G0,G1 a:G1,G0 o~:G0;o:G1,P0
+0 0 0.1 | a:G0,s1 a:G0,G2 o:G0 x1 o:P0;o-:P2
+0 0 0.1 | a:G0,s1 a:G0,G2 o:G0 o:P0;x1;o-:P2
+0.1 0 0 | a:P0,s1 a:P0,P2 o:P0 o:G0;x1;o-:G2
+0.1 0 0 | a:P0,s1 a:P0,P2 o:P0 x1 o:G0;o-:G2
+0.1 0 | a:P0,G1 o:p0 o:p0 o:G0;o:G0
+0 0 | a:G0,G1 o:g0 o:g0 o:P0;o:P0
+0 0 | a:P0,G1 o:p0 o:p0 o:G0;o:G0 o:P0
+0.1 0.1 | a:G0,P1 o:g0 o:g0 o:P0;o:P0 o:G0
+0.1 | o:P0,g0 o~:P0
+0.1 | o:P0,g0 o~:P0 o:P0,g0
+0 | o:G0,p0 o~:G0
+0.1 0 | a:P0,G1,g0 o~:P0
+V0 | w0 x0
+V0.1 | w0;w0 x0 o:G0
+V1.1 | w0;w0 x0 o~:G0
+V0.2 0 | w0;w0 x0 a:G0,P1
+V2 | w0 x0;w0 o:P0 o:G0
+V3.1 | w0;w0;w0 o:G0;o:G0 o:P0 x0
+V0 | w0;w0 o:g0 o:P0;o:P0;o:P0
+V1 | w0;w0 o:p0 o:G0 o:P0
+V0.1 V0 | w0;w1;w0;w1 a:G0,P1 a:G1,P0
+V0.1 0 | w0;w0;w0;w0 a:G0,P1 o:G0 o:G1
+V0 0 | w0 o-:p1,G0
+V0 | w0;w0 o~:P0 o~:G0;o~:g0
+V0.1 | w0 o:P0;o:G0
+V0.1 | w0;x0 a:G0 o:p0
+V0.2 | w0;w0 a:g0 o-:G0;o:G0
+V1 2.1 | w0;w0;w0 o:p0 a-:G0
+V1 | w0;w0;w0 o-:P0 o-:G0
+V1.1 V1 | w0;w0;w0 a:P0,G1 o:G1;a-:G1,P0
+V1.1 | w0;x0 a:P0;a~:G0 a:P0;a-:P0
+V1.2 | w0;w0 a-:P0 o:P0;o:P0 o-:P0
+V2 0 | w0;x0 a~:P0,g1
+V2 | w0;w0;w0 a-:p0
+V2.1 0 | w0;x0 a:g1,P0;o:P0
+V2.1 | w0;w0;w0 o~:G0
+V2.2 | w0 o~:G0 o:P0;o-:s0
+V3 2.1 | w0 o-:G1 o~:G0
+V3 | w0;w0;w0 a:p0 a~:P0;o:s0 o-:P0;o~:G0
+V3.1 | w0 a:g0;o~:G0 o:P0;o~:P0
+V3.1 | w0;w0;w0 o:G0
+V3.2 | w0 a~:g0 o~:P0
+V0.1 0 | w0 a:G0,G1
+V2.1 0 | w0;w0 a:G0,G1
+V1.1 0 | w0;w0;w0 a:G0,G1 o~:G0
+V2 0 | w0;w0 a:G0,G1 o:P0
+V0.1 0 | w0;w0;w0;w0 a:G0,G1 o:G0;o:P0
+V4 0 | w0 o:P0 o:G0
+V4 0 | w0;w0 o:P0;o:P0 o~:G0
+V4 0 | w0 o:P0;o:P0 a:G0,G1 o:s0
+V4.1 0 | w0;w0 o:G0;o:G0 o:P0
+V4.1 | w0 o:G0 o:P0 o:g0,s0
+Z1 | o:P0 o:P0
+Z2.1 | o:P0 o:P0 o:G0;o:G0
+V4 | o:P0 o:P0;o:P0 w0
+V5 | w0;w0 o:G0 o:P0;o:P0
+V5.1 0 | w0;w0 a:G0,G1 o~:P0 o:s0
+V5 | w0;w0;w0 o:g0 o:p0,P0
+V1.1 | w0;w0 o:G0 o:G0,P0
+0 | o:G0,p0 o:s0
+V1 | w0;w0;w0 a:G0,P0 o:p0,G0
+0 0 | o:G0,p0,G1 o:P1
+0.1 0 | o:P0,g0,G1 o:P1
+V1 0.1 | w0 a:P0,P1
