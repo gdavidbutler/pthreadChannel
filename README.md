@@ -230,7 +230,9 @@ Two more things differ from a Store in one process, and both come from not telli
 
 Items are `chanBlb_t`, not any pointer, since a pointer means nothing in another process.
 
-What it takes for more than a Store to cross is under [One shape, me and them](#one-shape-me-and-them).
+chanAll does not reach across. It can be all or none because threads have a lock to meet at, and whoever holds it will let it go. Processes have no such place.
+
+The processes agree on who gets an item. That does not make the item true, nor what is computed from it. What it takes to believe an answer when some of the threads or processes computing it may be wrong is in [agreementChain's README](https://github.com/gdavidbutler/agreementChain), under "Answers that must be true".
 
 Find the API in Str/chanStrBlbAcFLSO.h. (See [chanStrBlbAcFLSO](#Examples).)
 
@@ -276,67 +278,6 @@ Reaching for any of these means the Channel model is not being used as intended:
 * **Mutexes, condition variables, semaphores, atomic flags.** Channels encapsulate all synchronization. If a design requires explicit synchronization, the agent decomposition is wrong.
 
 Find this discipline applied throughout `example/`. squint.c is the canonical case.
-
-### One shape, me and them
-
-[chanStrBlbAcFLSO](#chanstrblbacflso----one-store-many-processes) changes the wiring and not the agents. That is worth having for more than a Store, and it does not come by itself: a topology has to be carved so that what works among threads still works when some of them are in other processes, or on other hosts.
-
-What differs first is where order comes from. Threads have a lock to meet at. Whoever holds it will let it go, so an order is there to be **observed**, and nothing has to be agreed. That is why chanAll can be all or none, and why an [agreementChain](https://github.com/gdavidbutler/agreementChain) inside one process would add nothing. Processes have no such place. One that is slow and one that is gone look the same, so order has to be **produced**, by all of them, and none may be waited on by name. That is why chanAll does not reach across. The lock is synchronous, the chain is asynchronous, and they do the same job:
-
-| In a process | Across processes |
-|---|---|
-| the locks chanAll holds at once | a position, the link being agreed |
-| chanAll commits | the link |
-| one agent Puts a copy to each of n Channels | each of the n is given the same message |
-| the Channel an item came from | the seat that said it |
-| the k-th item of a stream | the k-th in the chain's order, or of one seat's in it |
-| the launcher | the operator who deals the seats |
-| a reference to a Channel | the secret a pair of seats is dealt |
-
-What differs next is what a false answer means. Take computation that must be right though some of what computes it is not: a core that fails, memory with no error correction, a host that has been taken over. The way to know is to have the work done more than once and compare. Who is being compared is the whole of it:
-
-* **A thread is me.** Its memory is my memory, and my process has one voice whichever thread is behind it. If a thread is false then I am, and nothing in me can say how far it went, since whatever would say so is in the same memory. But I can do to myself what I can do to no one else, which is stop.
-* **A seat is them.** I cannot reach into another process, see why it was wrong, or tell its silence from slowness. All I can do is count what they say, believe what more than t of them say alike, and go on.
-
-So inside, the shape is to **notice**:
-
-````
-         +--> worker --+
-  in ----+             +---- alike? ----> out, or abort()
-         +--> worker --+
-````
-
-This is the shape of squint's `mulS_`: Get, Put copies to sub-agents, Get what they make of them, combine, Put. Every part is needed, as there. A part that is slow makes me slow, one that hangs makes me silent, and none is written off. There is no majority to find, because no answer is wanted from a process that disagrees with itself. So t + 1 workers are enough to notice t false ones, and two notice one.
-
-And across, the shape is to **count**:
-
-````
-  in --> chain --> me, as above --> chain --> count --> out      (in each process)
-````
-
-`count` Gets from a Channel for each process and Puts an answer once more than t are alike. There is one in each process, every correct one deciding alike, and whoever is to believe an answer reads the one in its own. What joins these agents to the chain is the thread that runs the process's seat. It Gets what its own process answers and proposes it, again if a link leaves it out, and it Puts each message the chain delivers to the Channel it belongs on, by the seat that said it. That Put never blocks: a speaker whose Channel is full has lost its place and is not heard again, or one that answers far ahead would stop all the others.
-
-The two fit together at `abort()`. It turns a voice that may be false into silence, and silence is what the others already carry, as one of t. It does not let n > 3t be any less: I may have answered falsely before I noticed, or have two workers wrong alike and never notice. Then it is for them to count me out.
-
-For the wiring to be the same in both:
-
-* **A copy each, never a shared pointer.** With one item shared, one bad bit is every worker's, and they are wrong alike. Across processes a pointer means nothing anyway.
-* **A Channel for each speaker.** A Channel is anonymous, so on a shared one a faulty speaker could answer twice and be counted twice. This is also why `count` is an agent and not a Store: a Store cannot know who Put.
-* **An answer's name is its place in the stream.** The k-th out answers the k-th in, as in squint, with no request number and no response Channel, which could not cross. So every item is answered once, in order.
-* **The same items give the same answer.** A worker can keep state, since all are given one order. It cannot use a clock, a random number or anything else that is not the same for all.
-
-And two that are only for them:
-
-* **Different is false. Silent is not.** `count` waits for no one in particular, never with chanAll: it goes on at t + 1 alike, and a late answer is compared when it comes, for as far back as `count` keeps what it settled.
-* **One's shut is that one's.** In squint, and in me, any Channel shut ends the whole. Among them it ends one, and the whole ends when more than t have.
-
-A process that is gone is not replaced in the chain it was in. There is one fewer to lose, and the chain goes on. To have t to lose again, end it and deal the next, at the first one lost, without waiting for another: past t, nothing more is agreed. The state goes across as an item. The last answer to a stream is the state it left, and `count` settles it like any other. Each process that has it proposes it in the next chain, and what more than t propose alike is the first item there, so a process that comes back with nothing is not given one voice's word for it. (A state too large to be an item can go beside a hash that is one.) New secrets keep the old chain's voices out of the new.
-
-Whether to stop is the application's call. With only the one process, to stop is for everything to stop. The other choice is to outvote itself: a `count` and 2t + 1 workers in the process, enough that t + 1 true ones are left to be alike (n > 3t is what the chain needs, not `count`), and when one is lost, a new stream to new workers on new Channels, where a worker of the old one has nowhere to Put. That carries it past a wrong answer, a flipped bit say, by trusting that whatever was wrong touched nothing else, `count` among it. It is worth having. It is not Byzantine fault tolerance. What copies the items to the workers then has to go on without one that takes nothing, and has to be patient first: one that is only behind is correct, and to write it off is to have one fewer to lose.
-
-None of this can tell when more than t are false alike, and one fault in a program is in every copy of it, here and there. What is Put to `in` is still the word of whoever Put it: all are given the same item, not a true one.
-
-No example here does this yet. It was tried to find out whether the shape holds. A process of two workers, one lying or answering twice, stopped itself with no wrong answer given; with both lying alike it did not notice. As one of four seats, all in one process on agreementChain's `acfake`, which stands in for a chain and is not one, it was carried by the others each way, with its seat freed where `abort()` would be, and where it was not one the items came from. One process outvoting itself was right with up to t of its workers lying, answering twice, hanging or shut, and wrong or without an answer with more than t lying. The same `count` was in both.
 
 ### Blob
 
