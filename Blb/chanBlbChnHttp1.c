@@ -32,6 +32,7 @@ chanBlbChnHttp1Igr(
   unsigned int l;
   unsigned int i0;
   unsigned int i1;
+  unsigned int i4; /* headers scanned */
   unsigned int i;
 
   l = v->frmCtx ? (long)v->frmCtx : 65536; /* when zero maxSize, balance data rate, io() call overhead and realloc() release policy */
@@ -40,6 +41,7 @@ chanBlbChnHttp1Igr(
   p[0].v = (void **)&m;
   p[0].o = chanOpPut;
   i1 = 0;
+  i4 = 0;
   if (v->blb) {
     m = v->blb;
     v->blb = 0;
@@ -66,9 +68,11 @@ chanBlbChnHttp1Igr(
       if (!i)
         goto bad;
 nextHeaders:
-      cl = 0;
-      ch = 0;
-      for (i2 = (i1 > 27 ? 28 : i1) + i, s1 = m->b + i1 + i - i2; i2; --i2, ++s1)
+      if (!i4) {
+        cl = 0;
+        ch = 0;
+      }
+      for (i2 = i1 + i - i4, s1 = m->b + i4; i2; --i2, ++s1)
         switch (*s1) {
         case 0x00: case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07:
         case 0x08:                       case 0x0b: case 0x0c:            case 0x0e: case 0x0f:
@@ -77,10 +81,12 @@ nextHeaders:
                                                                                      case 0x7f:
           goto bad;
         case '\r': /* 0x0d */
-          if (i2 < 4)
-            break;
-          if (*(s1 + 1) != '\n')
+          if (i2 > 1 && *(s1 + 1) != '\n')
             goto bad;
+          /* a line is judged when all of it is here: till then come back to this */
+          for (i3 = 2; i3 < i2 && *(s1 + i3) != '\n'; ++i3);
+          if (i3 >= i2)
+            goto moreHeaders;
           switch (*(s1 + 2)) {
           case '\r': /* 0x0d */
             if (*(s1 + 3) != '\n')
@@ -89,7 +95,7 @@ nextHeaders:
             s1 += 4;
             goto endHeaders;
           case 'c': case 'C':
-            if (!cl && i2 > 18      /* \r\ncontent-length:0 */
+            if (!cl && i3 > 18      /* \r\ncontent-length:0 */
              && (*(s1 +  9) == '-') /* easy disqual */
              && (*(s1 + 16) == ':') /* easy disqual */
           /* && (*(s1 +  0) == '\r') */
@@ -110,15 +116,17 @@ nextHeaders:
              && (*(s1 + 15) == 'h' || *(s1 + 15) == 'H')
           /* && (*(s1 + 16) == ':') */
             ) {
-              for (i3 = i2 - 17, s2 = s1 + 17; i3 && (*s2 == ' ' || *s2 == '\t'); --i3, ++s2);
-              for (; i3 && *s2 <= '9' && *s2 >= '0'; --i3, ++s2)
+              ch |= 2; /* a length of 0 is one too */
+              for (s2 = s1 + 17; *s2 == ' ' || *s2 == '\t'; ++s2);
+              for (; *s2 <= '9' && *s2 >= '0'; ++s2) {
+                if (cl >= ~0U / 10) /* chanBlb_tSize() is to hold it too */
+                  goto bad;
                 cl = cl * 10 + (*s2 - '0');
-              i2 = i3 + 1;
-              s1 = s2 - 1;
+              }
             }
             break;
           case 't': case 'T':
-            if (!ch && i2 > 27      /* \r\ntransfer-encoding:chunked */
+            if (!(ch & 1) && i3 > 27      /* \r\ntransfer-encoding:chunked */
              && (*(s1 + 10) == '-') /* easy disqual */
              && (*(s1 + 19) == ':') /* easy disqual */
           /* && (*(s1 +  0) == '\r') */
@@ -142,10 +150,8 @@ nextHeaders:
              && (*(s1 + 18) == 'g' || *(s1 + 18) == 'G')
           /* && (*(s1 + 19) == ':') */
             ) {
-              for (i3 = i2 - 20, s2 = s1 + 20; i3 > 6; --i3, ++s2) {
-                for (; i3 > 6 && *s2 != 'c' && *s2 != 'C' && *s2 != '\r' && *s2 != '\n'; --i3, ++s2);
-                if (i3 > 6
-              /* && (*(s2 +  0) == 'c' || *(s2 +  0) == 'C') */
+              for (i3 -= 20, s2 = s1 + 20; i3 > 6; --i3, ++s2)
+                if ((*(s2 +  0) == 'c' || *(s2 +  0) == 'C')
                  && (*(s2 +  1) == 'h' || *(s2 +  1) == 'H')
                  && (*(s2 +  2) == 'u' || *(s2 +  2) == 'U')
                  && (*(s2 +  3) == 'n' || *(s2 +  3) == 'N')
@@ -153,14 +159,9 @@ nextHeaders:
                  && (*(s2 +  5) == 'e' || *(s2 +  5) == 'E')
                  && (*(s2 +  6) == 'd' || *(s2 +  6) == 'D')
                 ) {
-                  ch = 1;
-                  i3 -= 7;
-                  s2 += 7;
+                  ch |= 1;
                   break;
                 }
-              }
-              i2 = i3 + 1;
-              s1 = s2 - 1;
             }
             break;
           default:
@@ -170,9 +171,11 @@ nextHeaders:
         default:
           break;
         }
+moreHeaders:
+      i4 = i1 + i - i2;
     }
-    if (!v->frmCtx) {
-      i0 += l;
+    if (!v->frmCtx || i0 < l) { /* an initial blob can be less */
+      i0 = i0 < l ? l : i0 + l;
       if (!(tv = v->realloc(m, chanBlb_tSize(i0))))
         goto bad;
       m = tv;
@@ -180,7 +183,11 @@ nextHeaders:
     }
     goto bad;
 endHeaders:
+    i4 = 0;
     m->l = i1 + i - i2;
+    if (ch == 3) /* both lengths: another can have gone by the other one */
+      goto bad;
+    ch &= 1;
     i1 = m->l;
     s2 = m->b;
     if (i1 < 11
@@ -201,9 +208,7 @@ endHeaders:
      || *s2   != '/')
       goto bad;
     if (v->frmCtx) {
-      if (cl > i2)
-        goto bad;
-      if (ch && !i2)
+      if (cl > l)
         goto bad;
       i0 = l;
     } else {
@@ -212,6 +217,8 @@ endHeaders:
       else
         i0 = l;
     }
+    if (i2 >= i0) /* an initial blob can be more */
+      i0 = i2 + l;
     if (!(m1 = v->realloc(0, chanBlb_tSize(i0))))
       goto bad;
     for (i1 = i2, s2 = m1->b; i1; --i1, ++s2, ++s1)
@@ -231,14 +238,18 @@ endHeaders:
     if (ch) {
       for (;;) {
         for (i1 = i2; ; i1 += i) {
-          for (ch = 0, i2 = i1, s1 = m->b; i2; --i2, ++s1)
+          for (ch = 0, i2 = i1, s1 = m->b; i2; --i2, ++s1) {
+            if (ch >> 27 && *s1 != ';' && *s1 != '\r') /* what is added to it is to fit too */
+              goto bad;
             switch (*s1) {
             case ';':
               for (; i2 && *s1 != '\r'; --i2, ++s1);
               /* FALLTHROUGH */
             case '\r':
-              if (i2 < 2)
+              if (i2 < 2) {
+                i2 = 1; /* the extension can have used it all */
                 break;
+              }
               if (*(s1 + 1) != '\n')
                 goto bad;
               i2 -= 2;
@@ -257,6 +268,7 @@ endHeaders:
             default:
               goto bad;
             }
+          }
           if (i1 == i0)
             goto bad;
           pthread_cleanup_push((void(*)(void*))v->free, m);
@@ -272,7 +284,7 @@ sizeHeader:
         m->l = ch + i1 - i2;
         if (v->frmCtx && m->l > (long)v->frmCtx)
           goto bad;
-        i0 = l;
+        i0 = i2 > ch && i2 - ch >= l ? i2 - ch + l : l;
         if (!(m1 = v->realloc(0, chanBlb_tSize(i0))))
           goto bad;
         if (i2 > ch) {
@@ -288,7 +300,9 @@ sizeHeader:
           m = tv;
           s1 = m->b + i1 - i2;
           pthread_cleanup_push((void(*)(void*))v->free, m);
+          pthread_cleanup_push((void(*)(void*))v->free, m1);
           for (s1 = m->b + i1 - i2; i2 < ch && (i = v->inp(v->inpCtx, s1 + i2, ch - i2)) > 0; i2 += i);
+          pthread_cleanup_pop(0); /* v->free(m1) */
           pthread_cleanup_pop(0); /* v->free(m) */
           if (!i) {
             v->free(m1);
@@ -352,23 +366,26 @@ endTrailers:
       i2 = i1 + i;
     }
     if (cl) {
-      i0 = l;
+      i0 = i2 > cl && i2 - cl >= l ? i2 - cl + l : l;
       if (!(m1 = v->realloc(0, chanBlb_tSize(i0))))
         goto bad;
       if (i2 > cl) {
-        for (i1 = i0, s2 = m1->b, s1 = m->b + cl; i1; --i1, ++s2, ++s1)
+        for (i1 = i2 - cl, s2 = m1->b, s1 = m->b + cl; i1; --i1, ++s2, ++s1)
           *s2 = *s1;
         if ((tv = v->realloc(m, chanBlb_tSize(cl))))
           m = tv;
       } else if (i2 < cl) {
         pthread_cleanup_push((void(*)(void*))v->free, m);
+        pthread_cleanup_push((void(*)(void*))v->free, m1);
         for (s1 = m->b; i2 < cl && (i = v->inp(v->inpCtx, s1 + i2, cl - i2)) > 0; i2 += i);
+        pthread_cleanup_pop(0); /* v->free(m1) */
         pthread_cleanup_pop(0); /* v->free(m) */
         if (!i) {
           v->free(m1);
           goto bad;
         }
       }
+      i1 = 0;
       i2 -= cl;
       m->l = cl;
       cl = 0;

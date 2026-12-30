@@ -25,7 +25,7 @@ clean:
 	rm -f chanBlb.o
 	rm -f chanBlbChnVlq.o chanBlbChnNetstring.o chanBlbChnFcgi.o chanBlbChnNetconf10.o chanBlbChnNetconf11.o chanBlbChnHttp1.o
 	rm -f chanBlbTrnFd.o chanBlbTrnFdStream.o chanBlbTrnFdDatagram.o
-	rm -f test_chanOne test_chanAll
+	rm -f test_chanOne test_chanAll test_chanBlbChn
 	rm -f chanCheck.o chanCheckApp.o chanCheck
 	rm -f squint pipeproxy sockproxy floydWarshall datagramchat
 	rm -f chanBlbStrSQL.o
@@ -87,6 +87,9 @@ test_chanOne: test/test_chanOne.c chan.h chan.o
 test_chanAll: test/test_chanAll.c chan.h chan.o
 	$(CC) $(CFLAGS) -o test_chanAll test/test_chanAll.c chan.o -lpthread
 
+test_chanBlbChn: test/test_chanBlbChn.c chan.h Blb/chanBlb.h Blb/chanBlbChnVlq.h Blb/chanBlbChnNetstring.h Blb/chanBlbChnFcgi.h Blb/chanBlbChnNetconf10.h Blb/chanBlbChnNetconf11.h Blb/chanBlbChnHttp1.h chan.o chanBlb.o chanBlbChnVlq.o chanBlbChnNetstring.o chanBlbChnFcgi.o chanBlbChnNetconf10.o chanBlbChnNetconf11.o chanBlbChnHttp1.o
+	$(CC) $(CFLAGS) -o test_chanBlbChn test/test_chanBlbChn.c chan.o chanBlb.o chanBlbChnVlq.o chanBlbChnNetstring.o chanBlbChnFcgi.o chanBlbChnNetconf10.o chanBlbChnNetconf11.o chanBlbChnHttp1.o -lpthread
+
 # chan.c itself through every order its threads can take, see test/chanCheck/chanCheck.c
 chanCheck: test/chanCheck/chanCheck.c test/chanCheck/chanCheckApp.c test/chanCheck/chanCheck.h test/chanCheck/pthread.h chan.c chan.h Str/chanStrFIFO.c Str/chanStrFIFO.h Str/chanStrFLSO.c Str/chanStrFLSO.h
 	$(CC) -Itest/chanCheck $(CFLAGS) -fsanitize=thread -c test/chanCheck/chanCheckApp.c
@@ -117,9 +120,10 @@ chanBlbStrSQLtest: example/chanBlbStrSQLtest.c example/chanBlbStrSQL.h chan.h St
 chanBlbTrnKcp.o: example/chanBlbTrnKcp.c example/chanBlbTrnKcp.h Blb/chanBlb.h chan.h $(KCP)/ikcp.h
 	$(CC) $(CFLAGS) -I$(KCP) -c example/chanBlbTrnKcp.c
 
-check: test_chanOne test_chanAll squint pipeproxy floydWarshall
+check: test_chanOne test_chanAll test_chanBlbChn squint pipeproxy floydWarshall
 	./test_chanOne
 	./test_chanAll
+	./test_chanBlbChn
 	./squint
 	./pipeproxy < example/floydWarshall.stdin
 	./floydWarshall < example/floydWarshall.stdin

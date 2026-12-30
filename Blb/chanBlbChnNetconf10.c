@@ -118,8 +118,8 @@ next:
          && *(s1 + 5) == '>')
           goto found;
     }
-    if (!v->frmCtx) {
-      i0 += l;
+    if (!v->frmCtx || i0 < l) { /* an initial blob can be less */
+      i0 = i0 < l ? l : i0 + l;
       if (!(tv = v->realloc(m, chanBlb_tSize(i0))))
         goto bad;
       m = tv;
@@ -130,7 +130,7 @@ found:
     m->l = i1 + i - i2;
     i2 -= 6;
     s1 += 6;
-    i0 = l;
+    i0 = i2 < l ? l : i2 + l; /* or more */
     if (!(m1 = v->realloc(0, chanBlb_tSize(i0))))
       goto bad;
     for (i1 = i2, s2 = m1->b; i1; --i1, ++s1, ++s2)

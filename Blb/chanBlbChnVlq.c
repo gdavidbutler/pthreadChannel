@@ -94,6 +94,7 @@ chanBlbChnVlqIgr(
     unsigned int i3;
 
     i0 += i;
+next:
     for (i1 = 0, i2 = b[0] & 0x7f; i1 < i0 && b[i1] & 0x80; )
       if (!++i2 || i2 >> ((sizeof (i2) - 1) * 8 + 1))
         goto done;
@@ -103,6 +104,7 @@ chanBlbChnVlqIgr(
       continue;
     ++i1;
     if ((l && l < i2)
+     || i2 > ~0U - sizeof (*m) /* chanBlb_tSize() is to hold it too */
      || !(m = v->realloc(0, chanBlb_tSize(i2))))
       break;
     m->l = i2;
@@ -121,6 +123,8 @@ chanBlbChnVlqIgr(
       v->free(m);
       break;
     }
+    if (i0) /* can be all of the next */
+      goto next;
   }
 done:
   pthread_cleanup_pop(1); /* v->fin(v) */

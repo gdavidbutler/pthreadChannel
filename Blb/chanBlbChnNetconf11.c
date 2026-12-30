@@ -104,20 +104,25 @@ chanBlbChnNetconf11Igr(
   m = 0;
   i0 = 0;
   i1 = 0;
-  while ((i = v->blb ? chanBlbIgrBlb(v->free, &v->blb, b + i1, sizeof (b) - i1)
-                     : v->inp(v->inpCtx, b + i1, sizeof (b) - i1)) > 0) {
+  for (;;) {
     void *tv;
     unsigned int i2;
     unsigned int i3;
     unsigned int i4;
 
+    pthread_cleanup_push((void(*)(void*))v->free, m); /* the chunks so far */
+    i = v->blb ? chanBlbIgrBlb(v->free, &v->blb, b + i1, sizeof (b) - i1)
+               : v->inp(v->inpCtx, b + i1, sizeof (b) - i1);
+    pthread_cleanup_pop(0); /* v->free(m) */
+    if (i <= 0)
+      break;
     i1 += i;
     while (i1 > 3) {
       i2 = 0;
       if (b[i2++] != '\n'
        || b[i2++] != '#')
         goto bad;
-      for (i3 = 0; i2 < i1 && b[i2] <= '9' && b[i2] >= '0'; ++i2)
+      for (i3 = 0; i2 < i1 && i3 < ~0U / 10 && b[i2] <= '9' && b[i2] >= '0'; ++i2)
         i3 = i3 * 10 + (b[i2] - '0');
       if (i2 == i1) {
         if (i1 < (int)sizeof (b))
@@ -126,8 +131,17 @@ chanBlbChnNetconf11Igr(
       }
       if (!i3) {
         if (b[i2++] != '#'
-         || b[i2++] != '\n'
-         || chanOne(0, sizeof (p) / sizeof (p[0]), p) != 1 || p[0].s != chanOsPut)
+         || b[i2++] != '\n')
+          goto bad;
+        if (!m) { /* no chunks: Egr sends an empty blob so */
+          if (!(m = v->realloc(0, chanBlb_tSize(0))))
+            goto bad;
+          m->l = 0;
+        }
+        pthread_cleanup_push((void(*)(void*))v->free, m);
+        i = chanOne(0, sizeof (p) / sizeof (p[0]), p) == 1 && p[0].s == chanOsPut;
+        pthread_cleanup_pop(0); /* v->free(m) */
+        if (!i)
           goto bad;
         m = 0;
         i0 = 0;
@@ -138,6 +152,7 @@ chanBlbChnNetconf11Igr(
       }
       i4 = i0 + i3;
       if (b[i2++] != '\n'
+       || i3 > ~0U - sizeof (*m) - i0 /* the sum, and chanBlb_tSize() of it */
        || (l && l < i4)
        || !(tv = v->realloc(m, chanBlb_tSize(i4))))
         goto bad;
